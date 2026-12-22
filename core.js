@@ -30,6 +30,7 @@
   // 이름만으로는 실제 가게를 알 수 없는 결제대행사
   const PG = /토스페이먼츠|나이스페이|NICE|이니시스|KCP|다날|페이코|네이버페이|카카오페이|헥토|세틀뱅크|갤럭시아|페이레터|KSNET|KICC|스마트로|한국정보통신|PAYU|나이스_?결제/i;
   const KAKAO = /카카오\s*페이|kakao\s*pay|카카오머니/i;
+  const TRANSIT = /티머니|마이비|캐시비|이즐|시내버스|지하철/;
   const CARD_BILL = /카드\s*대금|(하나|국민|KB)\s*카드(?!.*(결제|승인))/i;
   const INVEST = /증권|적금|예금|청약|펀드/;
 
@@ -268,7 +269,7 @@
       }
       if (r.t === '이체') {
         if (KAKAO.test(r.n)) return hide('카카오페이로 옮긴 돈'); // 쓴 내역은 카카오페이 쪽에 있음
-        if (CARD_BILL.test(r.n)) return hide('카드대금');
+        if (CARD_BILL.test(r.n)) { x.bill = true; return hide('카드대금'); }
         if (r.out && c.category) return cat(c.category, c.by);
         if (!r.out && /^(저축|투자|현금)$/.test(r.c)) return cat('수입', '입금');
         if (!r.out && r.n === '입금 내역' && r.amt < 1000) return cat('수입', '예금 이자');
@@ -390,7 +391,7 @@
       if (own.fixed != null) x.fixed = own.fixed;
       if (e.saving && !d.category) { x.hidden = true; x.by = '저축·투자'; return x; }
       if (e.type === 'bank' && e.kind === 'move' && !d.category && (CARD_BILL.test(e.party) || INVEST.test(e.party))) {
-        x.hidden = true; x.by = CARD_BILL.test(e.party) ? '카드대금' : '저축·투자'; return x;
+        x.hidden = true; x.bill = CARD_BILL.test(e.party); x.by = x.bill ? '카드대금' : '저축·투자'; return x;
       }
       if (d.category) { x.category = d.category; x.by = '직접 지정'; }
       else if (e.manualCat) { x.category = RENAMED[e.manualCat] || e.manualCat; x.by = '직접 입력'; }
@@ -406,6 +407,12 @@
     });
 
     if (past.entries.length) entries = entries.concat(past.entries).sort((a, b) => new Date(a.at) - new Date(b.at));
+
+    // 체크카드의 카드대금은 후불교통 요금. 지난달 버스·지하철 내역이 이미 있으면(가져온 파일) 두 번 세지 않고, 없으면(알림만 받은 달) 교통비로 셈
+    entries.filter(e => e.bill && e.hidden && e.amount <= 1e5).forEach(e => {
+      const last = shiftYm(e.ym, -1), rode = sum(entries.filter(x => x.ym === last && x.dir === 'out' && !x.hidden && TRANSIT.test(x.party)));
+      if (rode) e.by = '이미 적힌 후불교통 요금'; else Object.assign(e, { hidden: false, category: '교통', name: e.name === e.party ? '후불교통 요금' : e.name, by: '이름으로 추정' });
+    });
 
     // 한 번에 보낸 돈을 용도별로 나누는 규칙 (예: 52만 원 = 할부 40만 + 기숙사 12만). 남는 금액은 원래 분류로
     entries = entries.flatMap(e => {

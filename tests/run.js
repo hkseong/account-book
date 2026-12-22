@@ -134,6 +134,13 @@ eq('달 이동', [Core.shiftYm('2026-01', -1), Core.shiftYm('2026-12', 1), Core.
   const O = rows => Core.fromBanksalad([H, ...rows]), run = (rows, raws, rules, dec) => Core.build(raws || [], rules || [], dec || {}, O(rows).rows);
   const net = r => Core.month(r.entries, '2026-12').total;
   const buy = R(12, '지출', '식비', '한식', '행복식당', -9000);
+  { // 후불교통: 이용 내역이 지난달에 있으면 대금은 빼고, 없으면 대금을 교통비로
+    const at = (d, r) => [d, ...r.slice(1)], bill = at(46372, R(19, '이체', '카드대금', '미분류', '현대카드대금', -5850)), ride = at(46355, R(1, '지출', '교통', '대중교통', '티머니지하철', -5850));
+    const tot = (r, ym) => Core.month(r.entries, ym).total;
+    eq('후불교통 두 번 세지 않기', [tot(run([ride, bill]), '2026-11'), tot(run([ride, bill]), '2026-12')], [5850, 0]);
+    eq('이용 내역이 없으면 대금을 교통비로', run([bill]).entries.map(e => [e.category, e.name, e.hidden]), [['교통', '후불교통 요금', false]]);
+    const live = B([N('kb', '15T19:26', '출금 5,850원', '현대카드대금')]); eq('알림으로 온 대금도', live.entries.map(e => [e.category, e.share]), [['교통', 5850]]);
+  }
   eq('엑셀 날짜는 한국 시간', O([buy]).rows[0].at, '2026-12-01T03:00:00.000Z');
   eq('다시 가져와도 같은 id, 같은 초 두 건은 다른 id', [O([buy, buy]).rows[0].id === O([buy]).rows[0].id, new Set(O([buy, buy]).rows.map(r => r.id)).size], [true, 2]);
   eq('외화·0원은 넣지 않음', [O([R(1, '지출', '식비', '', 'a', -5, '', 'USD'), R(1, '지출', '식비', '', 'a', 0)]).rows.length, O([R(1, '지출', '식비', '', 'a', -5, '', 'USD')]).bad], [0, 1]);
