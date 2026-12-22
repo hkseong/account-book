@@ -71,6 +71,9 @@ eq('같은 은행의 다른 계좌는 잔액을 섞지 않음', B([N('auto', '23
 {
   const a = N('auto', '23T19:57', '입금 1원', '홍*동님 12/23 19:57 123456-**-***789 김밥손님 전자금융입금 1 잔액497,001'), b = N('auto', '23T20:00', '출금 3,000원', '홍*동님 12/23 20:00 123456-**-***789 행복PC중앙 체크카드출금 3,000 잔액494,001');
   const r = B([a, b]); eq('1원 인증은 묻지 않고 잔액 계산에만 씀', [r.review.length, r.skipped.length, r.gaps.length], [1, 1, 0]);
+  const o1 = N('auto', '23T20:20', '출금 1원', '홍*동님 12/23 20:20 123456-**-***789 토스홍길동 오픈뱅킹출금 1 잔액499,880', 'o1'), i1 = N('auto', '23T20:20', '', '입금 1원 홍길동  잔액 639,900원\n12/23 20:20 163-******-12345', 'i1');
+  const r1 = B([o1, i1]); eq('1원도 내 계좌끼리면 묻지 않음', [r1.review.length, r1.entries.length, r1.internal.length, r1.skipped.length], [0, 0, 2, 0]);
+  eq('1원 이체 푸시', [Core.reply(r1, 'o1').show, Core.reply(r1, 'i1').show, Core.reply(B([i1]), 'i1').show], ['1원 · 지출 아님', '', '']);
 }
 eq('은행을 모르는 알림은 추측하지 않음', real('공지', '점검이 있습니다').slice(0, 2), ['auto', 'unread']);
 const brief = r => r.entries.map(e => [e.name, e.dir, e.amount, e.share, e.category, e.status]);

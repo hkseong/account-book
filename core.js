@@ -127,7 +127,7 @@
     out.party = partyOf(type === 'wallet' ? rest.replace(new RegExp(KAKAO.source, 'gi'), ' ') : rest) || (kakaoParty ? '카카오페이' : '');
     if (type === 'bank' && kakaoParty) out.party = '카카오페이';
     if (/취소|환불/.test(rest)) return { ...out, kind: 'cancel', dir: 'in' };
-    if (/입금/.test(rest) && type === 'bank' && amount === 1) return { ...out, kind: 'skip', dir: 'in', why: '1원 계좌 인증' };
+    if (/입금/.test(rest) && type === 'bank' && amount === 1) return { ...out, kind: 'move', dir: 'in', verify: true }; // 1원 계좌 인증일 수 있음. build에서 짝이 없을 때만 무시
     if (/입금/.test(rest)) return { ...out, kind: 'move', dir: 'in' };
     if (/결제|승인/.test(rest) || (/체크카드/.test(rest) && !/출금|이체/.test(rest))) return { ...out, kind: 'pay' };
     if (/출금|이체|송금/.test(rest)) return { ...out, kind: 'move' };
@@ -332,6 +332,8 @@
       const i = nearest(o, live, x => x.kind === 'move' && x.dir === 'in' && x.type === 'bank' && (x.app !== o.app || (x.acct && o.acct && x.acct !== o.acct)) && x.amount === o.amount && x.party !== '카카오페이', 10 * MIN);
       if (i) { drop(o, '내 계좌끼리 이체'); drop(i, '내 계좌끼리 이체'); }
     });
+
+    live.filter(e => e.verify && !used.has(e.id)).forEach(e => { used.add(e.id); skipped.push({ ...e, kind: 'skip', why: '1원 계좌 인증' }); });
 
     // 2-1) 내 은행과 내 증권 계좌 사이
     (sec || []).forEach(f => {
