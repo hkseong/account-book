@@ -125,7 +125,9 @@
     }
     const kakaoParty = KAKAO.test(rest);
     out.party = partyOf(type === 'wallet' ? rest.replace(new RegExp(KAKAO.source, 'gi'), ' ') : rest) || (kakaoParty ? '카카오페이' : '');
+    if (amount) out.party = out.party.replace(new RegExp(`\\s${amount}$`), ''); // '토스홍길동 100'처럼 쉼표 없는 금액이 이름 뒤에 남는 경우
     if (type === 'bank' && kakaoParty) out.party = '카카오페이';
+    if (type === 'bank') out.owner = (text.match(/[가-힣]+\*+[가-힣]*(?=\s?님)/) || [''])[0]; // 국민은행 알림에 오는 예금주 '홍*동님'
     if (/취소|환불/.test(rest)) return { ...out, kind: 'cancel', dir: 'in' };
     if (/입금/.test(rest) && type === 'bank' && amount === 1) return { ...out, kind: 'move', dir: 'in', verify: true }; // 1원 계좌 인증일 수 있음. build에서 짝이 없을 때만 무시
     if (/입금/.test(rest)) return { ...out, kind: 'move', dir: 'in' };
@@ -340,6 +342,11 @@
       const w = nearest({ t: +new Date(f.at) }, live, x => x.kind === 'move' && x.type === 'bank' && x.dir !== f.dir && x.amount === f.amount && x.party !== '카카오페이' && !decisions[x.id], 10 * MIN);
       if (w) drop(w, '내 증권 계좌와 이체');
     });
+
+    // 2-2) 상대가 내 이름이면 짝이 되는 알림이 늦거나 없어도 내 계좌로 봄. 이름은 은행이 알려준 '홍*동'과 맞춰 봄
+    const owners = [...new Set(ev.map(e => e.owner).filter(Boolean))].map(o => new RegExp(`^((토스|토뱅|카뱅)\\s?)?${o.replace(/\*/g, '[가-힣]')}$`));
+    live.filter(e => e.type === 'bank' && e.kind === 'move' && !used.has(e.id) && !e.saving && !decisions[e.id] && owners.some(re => re.test(e.party)))
+      .forEach(e => { if (!classify(e.party, e.amount, kst(e.at).hour, rules, e.dir, e.at).rule) drop(e, '내 계좌끼리 이체'); });
 
     // 3) 카카오페이: 은행→페이 출금은 실제 사용 내역과 짝지음. 자동충전이 만 원 단위로 되는 경우도 처리
     let wallet = 0;
