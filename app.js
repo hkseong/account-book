@@ -16,7 +16,7 @@
   const rebuild = () => { const d = S.data; S.book = C.build(d.raws, d.rules, d.decisions, d.old, S.sec ? Assets.flows(S.sec) : [], (d.assets || []).flatMap(a => a.feed || [])); S.worth = Assets.build(S.sec, d.raws, d.assets, today().date, d.old); };
 
   // 누른 것은 먼저 화면에 반영하고 저장은 뒤에서 차례로 함. 서버 답이 오면 그 위에 아직 못 보낸 것을 다시 얹음
-  let queue = [], sending = null, safe = '', busy = false;
+  let queue = [], sending = null, safe = '', busy = false, turn = 0; // turn: 저장이 끼어들었는지
   const same = (a, b) => ['match', 'dir', 'category', 'min', 'max', 'from', 'to', 'hide'].every(k => String(a[k] || '') === String(b[k] || ''));
   function local(items) {
     const d = S.data;
@@ -32,7 +32,7 @@
   function commit(items, msg) {
     const back = items.map(it => it.type === 'decide' ? { type: 'decide', id: it.id, value: S.data.decisions[it.id] || null } : it.type === 'rule' && !it.id && it.value ? { type: 'rule', drop: it.value } : null);
     local(items); rebuild(); render(); if (msg) toast(msg, back.every(Boolean) && msg !== '되돌렸어요' ? () => commit(back, '되돌렸어요') : null);
-    if (S.demo) return; queue.push(...items); sending = sending || flush().finally(() => { sending = null; });
+    if (S.demo) return; turn++; queue.push(...items); sending = sending || flush().finally(() => { sending = null; });
   }
   async function flush() {
     while (queue.length) {
@@ -44,7 +44,7 @@
   }
   /** 폼은 저장이 끝난 뒤에 닫음 (적은 것을 잃지 않게) */
   async function save(items, msg, then) {
-    if (busy) return; busy = true; sheets.fail(S.demo ? '' : '저장하고 있어요…');
+    if (busy) return; busy = true; turn++; sheets.fail(S.demo ? '' : '저장하고 있어요…');
     try { if (S.demo) { local(items); rebuild(); } else { await sending; take((await post({ action: 'save', items })).data); } render(); then ? then() : sheets.close(); toast(msg || '저장했어요'); }
     catch (e) { sheets.fail(e.message); } finally { busy = false; }
   }
@@ -63,7 +63,7 @@
   const typing = () => document.activeElement && document.activeElement.id === 'q';
   async function refresh() {
     if (S.demo || busy || queue.length || sending) return true;
-    try { const d = (await post({ action: 'get' })).data; if (!queue.length && !sending) { take(d); if (!typing()) render(); } } catch (e) { S.waiting = false; toast(/^(Failed to fetch|Load failed)$/.test(e.message) ? '인터넷에 연결되면 새로 불러올게요' : e.message); return false; }
+    const mine = turn; try { const d = (await post({ action: 'get' })).data; if (mine === turn) { take(d); if (!typing()) render(); } } catch (e) { S.waiting = false; toast(/^(Failed to fetch|Load failed)$/.test(e.message) ? '인터넷에 연결되면 새로 불러올게요' : e.message); return false; }
     loadAssets(); return true;
   }
 
@@ -188,9 +188,10 @@
     const r = p.getBoundingClientRect(), i = Math.max(0, Math.min(h.n - 1, Math.round((ev.clientX - r.left) / r.width * (h.n - 1)))), x = i / Math.max(1, h.n - 1);
     cross.setAttribute('d', `M${x * 600},0V157`); tip.hidden = false; tip.innerHTML = h.tip(i); const w = tip.offsetWidth / 2; tip.style.left = Math.max(w, Math.min(r.width - w, x * r.width)) + 'px';
   }
-  addEventListener('resize', () => { top.key = ''; renderTop(); measure(); }); document.fonts && document.fonts.ready.then(measure);
+  addEventListener('resize', measure); document.fonts && document.fonts.ready.then(measure);
+  let live = today().ym; // 켜 둔 채로 달이 바뀌면 새 달로
   LG.shrinkOnScroll($('tabs')); LG.pullToSync({ onSync: refresh, canStart: () => !S.demo && menu.hidden, ignore: '.chart,.seg,#strip,.chips,input' });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && !dlgOpen()) refresh(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden || dlgOpen()) return; const m = today().ym; if (m !== live && st.ym === live) { st.ym = m; render(); } live = m; refresh(); });
   if (!('switch' in HTMLInputElement.prototype)) document.documentElement.classList.add('noswitch');
 
   // ───────── 시작 ─────────
