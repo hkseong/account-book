@@ -52,12 +52,12 @@
       .map(f => ({ id: f.id, at: f.at, t: '이체', c: '이체', s: '증권', n: RESERVE + ' 출금', a: -f.amount, p: RESERVE }));
   }
 
-  /** 은행 알림에 찍힌 잔액 → 계좌별 마지막 잔액과 날짜별 잔액 */
+  /** 은행 알림에 찍힌 잔액 → 계좌별 마지막 잔액과 그때그때의 잔액(log) */
   function banks(raws) {
     const by = {};
     raws.map(C.parse).filter(e => e.type === 'bank' && e.balance != null).sort((a, b) => a.at < b.at ? -1 : 1).forEach(e => {
-      const b = by[e.app + '|' + e.acct] = by[e.app + '|' + e.acct] || { id: e.app + '|' + e.acct, name: C.APPS[e.app].name, acct: e.acct, days: {} };
-      b.value = b.days[C.kst(e.at).date] = e.balance; b.at = e.at;
+      const b = by[e.app + '|' + e.acct] = by[e.app + '|' + e.acct] || { id: e.app + '|' + e.acct, name: C.APPS[e.app].name, acct: e.acct, log: [] };
+      b.value = e.balance; b.at = e.at; b.log.push({ t: +new Date(e.at), v: e.balance });
     });
     return Object.values(by);
   }
@@ -104,14 +104,51 @@
     return { accts: A, days, last, fx, stock, asof: Object.values(px).flatMap(Object.keys).filter(d => d <= today).sort().pop() };
   }
 
-  /** 직접 적은 자산의 지금 잔액 = 적은 잔액 + 그 뒤의 자동이체. feed: 이체에 찍히는 글자들, since: 잔액을 적은 시각 */
-  function grown(o, raws, old) {
-    if (!o.feed || !o.feed.length || !o.since) return { value: +o.amount, n: 0 };
-    const t0 = +new Date(o.since), hits = [];
-    const take = (at, a) => { const t = +new Date(at); if (t > t0 && !hits.some(h => h.a === a && Math.abs(h.t - t) <= 5 * MIN)) hits.push({ t, a, at }); }; // 알림과 파일에 같은 이체가 있으면 한 번만
+  /** 직접 적은 자산에 들어간 자동이체. feed: 이체에 찍히는 글자들. 알림과 파일에 같은 이체가 있으면 한 번만 */
+  function feeds(o, raws, old) {
+    const hits = [], take = (at, a) => { const t = +new Date(at); if (!hits.some(h => h.a === a && Math.abs(h.t - t) <= 5 * MIN)) hits.push({ t, a, at }); };
+    if (!o.feed || !o.feed.length || !o.since) return hits;
     old.filter(r => r.a < 0 && C.mentions(r, o.feed)).forEach(r => take(r.at, -r.a));
-    raws.filter(r => new Date(r.at) > t0 && C.mentions(r, o.feed)).map(C.parse).filter(e => e.type === 'bank' && e.dir === 'out' && e.amount && ['move', 'pay'].includes(e.kind)).forEach(e => take(e.at, e.amount));
-    return { value: +o.amount + hits.reduce((s, h) => s + h.a, 0), n: hits.length, last: hits.map(h => h.at).sort((a, b) => new Date(a) - new Date(b)).pop() };
+    raws.filter(r => C.mentions(r, o.feed)).map(C.parse).filter(e => e.type === 'bank' && e.dir === 'out' && e.amount && ['move', 'pay'].includes(e.kind)).forEach(e => take(e.at, e.amount));
+    return hits.sort((a, b) => a.t - b.t);
+  }
+  /** 그때의 잔액 = 적은 잔액 + 적은 뒤의 이체. 적기 전이면 그 사이의 이체를 뺌 */
+  const ownAt = (o, hits, t) => { const t0 = +new Date(o.since); return hits.reduce((s, h) => s + (h.t > t0 && h.t <= t ? h.a : h.t <= t0 && h.t > t ? -h.a : 0), +o.amount); };
+
+  /** 깬 적금: 지금 자산에 없는 계좌로 넣던 돈과, 넣은 돈 이상으로 한꺼번에 돌아온 입금을 짝지음 */
+  function closed(old, own, sec) {
+    const words = own.flatMap(o => o.feed || []), by = {}, L = old.map(r => ({ ...r, t: +new Date(r.at) })).sort((a, b) => a.t - b.t), used = new Set();
+    L.filter(r => r.a < 0 && /^\d{10,}$/.test(r.n) && !C.mentions(r, words)).forEach(r => (by[r.n] = by[r.n] || []).push(r));
+    return Object.values(by).map(pays => {
+      const sum = pays.reduce((s, r) => s - r.a, 0), end = pays[pays.length - 1].t;
+      const back = L.find(r => r.a >= sum && r.t > end && r.t - end < 190 * 864e5 && r.c === '내계좌이체' && !used.has(r.id)
+        && !L.some(q => q.a === -r.a && Math.abs(q.t - r.t) <= 3 * MIN) && !sec.some(f => f.dir === 'out' && f.amount === r.a && Math.abs(new Date(f.at) - r.t) <= 10 * MIN));
+      return back && (used.add(back.id), { t: back.t, v: back.a, pays });
+    }).filter(Boolean);
+  }
+  const closedAt = (x, t) => t >= x.t ? 0 : x.v - x.pays.reduce((s, r) => s - (r.t > t ? r.a : 0), 0);
+
+  /**
+   * 하루하루의 전체 자산. v = 총액, gain = 그날까지 투자로 번 돈
+   * 은행은 알림에 찍힌 잔액을 쓰고, 모든 은행을 알기 전은 가져온 내역으로 거꾸로 되짚는다. 카드가 어느 통장에서 빠지는지는
+   * 내역에 없으므로 은행·카드·페이를 한 덩어리로 센다(통장 사이를 오간 돈은 서로 지워짐).
+   */
+  function daily(r, B, raws, own, old, sec, today) {
+    const last = (log, t) => (log.filter(x => x.t <= t).pop() || log[0]).v, known = Math.max(0, ...B.map(b => b.log[0].t)), base = B.reduce((s, b) => s + last(b.log, known), 0);
+    const rows = old.filter(x => x.p !== RESERVE && !/적금|청약/.test(x.p || '')).map(x => ({ t: +new Date(x.at), a: x.a })), n = rows.length;
+    // 파일을 받은 뒤 잔액을 처음 알기까지의 빈틈은 은행 알림의 금액으로 채움. 파일에도 있는 거래는 한 번만
+    raws.map(C.parse).filter(e => e.type === 'bank' && e.amount && ['pay', 'move', 'cancel'].includes(e.kind)).forEach(e => { const t = +new Date(e.at), a = e.dir === 'in' ? e.amount : -e.amount; if (!rows.slice(0, n).some(x => x.a === a && Math.abs(x.t - t) <= 5 * MIN)) rows.push({ t, a }); });
+    const cash = t => t >= known ? B.reduce((s, b) => s + last(b.log, t), 0) : base - rows.reduce((s, x) => s + (x.t > t && x.t <= known + MIN ? x.a : 0), 0);
+    const from = !B.length ? (r.days[0] || {}).d : C.kst(Math.min(known, ...rows.map(x => x.t))).date; if (!from) return [];
+    const gone = closed(old, own, sec ? flows(sec) : []), mine = own.map(o => { const h = feeds(o, raws, old); return t => { const v = ownAt(o, h, t); return o.group === 'debt' ? -Math.abs(v) : Math.max(0, v); }; });
+    const add = (o, skip) => Object.keys(o).reduce((s, k) => s + (k === skip ? 0 : o[k]), 0), out = []; let j = 0;
+    for (let T = Date.parse(from); T <= Date.parse(today); T += 864e5) {
+      const d = new Date(T).toISOString().slice(0, 10), t = T + 15 * 36e5 - 1; // 그날(한국)이 끝나는 순간
+      while (j < r.days.length && r.days[j].d <= d) j++;
+      const x = j ? r.days[j - 1] : { v: {}, put: {} };
+      out.push({ d, gain: add(x.v, RESERVE) - add(x.put, RESERVE), v: cash(t) + add(x.v) + gone.reduce((s, g) => s + closedAt(g, t), 0) + mine.reduce((s, f) => s + f(t), 0) });
+    }
+    return out;
   }
 
   const GROUPS = { invest: ['투자', '📈'], reserve: ['비상금', '🛟'], bank: ['은행', '🏦'], save: ['저축·청약', '🌱'], debt: ['갚을 돈', '💳'] };
@@ -126,21 +163,22 @@
       Object.entries(a.hold).forEach(([c, q]) => { hold[c] = (hold[c] || 0) + q * (r.last[c] || 0) * ((sec.ticks[c] || {}).ccy === 'USD' ? r.fx : 1); });
     });
     B.forEach(b => accounts.push({ id: b.id, name: b.name, group: 'bank', value: b.value, sub: b.acct, at: C.kst(b.at).date }));
-    (own || []).forEach(o => { const g = grown(o, raws, old || []); accounts.push({ id: o.id, name: o.name, group: GROUPS[o.group] ? o.group : 'save', value: o.group === 'debt' ? -Math.abs(g.value) : g.value, at: g.last ? C.kst(g.last).date : o.at, own: true, auto: !!(o.feed && o.feed.length), n: g.n }); });
+    (own || []).forEach(o => { const h = feeds(o, raws, old || []), after = h.filter(x => x.t > +new Date(o.since)), g = { value: ownAt(o, h, Infinity), n: after.length, last: after.length && after[after.length - 1].at }; accounts.push({ id: o.id, name: o.name, group: GROUPS[o.group] ? o.group : 'save', value: o.group === 'debt' ? -Math.abs(g.value) : g.value, at: g.last ? C.kst(g.last).date : o.at, own: true, auto: !!(o.feed && o.feed.length), n: g.n }); });
     const total = accounts.reduce((s, a) => s + a.value, 0);
     const groups = Object.entries(GROUPS).map(([key, [name, icon]]) => { const l = accounts.filter(a => a.group === key).sort((a, b) => b.value - a.value); return { key, name, icon, list: l, total: l.reduce((s, a) => s + a.value, 0) }; }).filter(g => g.list.length);
     const inv = accounts.filter(a => a.group === 'invest' && !a.own), idle = inv.reduce((s, a) => s + a.cash, 0);
     const holdings = Object.entries(hold).map(([code, value]) => ({ code, name: (sec.ticks[code] || {}).name || code, value })).concat(idle >= 1 ? [{ code: '', name: '투자 대기 현금', value: idle }] : []).sort((a, b) => b.value - a.value);
-    // 날짜별: 투자 / 비상금은 처음부터, 전체는 모든 은행 잔액을 알게 된 날부터
+    // 날짜별: 투자·비상금은 첫 거래부터, 전체는 가져온 내역의 첫날부터
     const add = (o, f) => Object.entries(o).filter(([k]) => f(k)).reduce((s, [, v]) => s + v, 0), isInv = k => k !== RESERVE;
-    const series = { invest: r.days.filter(x => Object.keys(x.v).some(isInv)).map(x => ({ d: x.d, v: add(x.v, isInv), put: add(x.put, isInv) })), reserve: r.days.filter(x => RESERVE in x.v).map(x => ({ d: x.d, v: x.v[RESERVE] })), all: [] };
-    if (B.length && r.days.length) {
-      const from = B.map(b => Object.keys(b.days).sort()[0]).sort().pop(), dates = [...new Set([...r.days.map(x => x.d), ...B.flatMap(b => Object.keys(b.days))])].filter(d => d >= from).sort();
-      const at = (b, d) => b.days[Object.keys(b.days).filter(k => k <= d).sort().pop()] || 0;
-      series.all = dates.map(d => { const x = r.days.filter(y => y.d <= d).pop(); return { d, v: (x ? add(x.v, () => true) : 0) + B.reduce((s, b) => s + at(b, d), 0) }; });
-    }
+    const series = { invest: r.days.filter(x => Object.keys(x.v).some(isInv)).map(x => ({ d: x.d, v: add(x.v, isInv), put: add(x.put, isInv) })), reserve: r.days.filter(x => RESERVE in x.v).map(x => ({ d: x.d, v: x.v[RESERVE] })), all: daily(r, B, raws, own || [], old || [], sec, today) };
     return { total, accounts, groups, holdings, series, asof: r.asof || '', put: inv.reduce((s, a) => s + a.put, 0), invest: inv.reduce((s, a) => s + a.value, 0) };
   }
 
-  root.Assets = { fromSheet, flows, spent, banks, build, GROUPS, RESERVE };
+  /** 달마다 얼마나 자랐는지. 첫 달은 비교할 앞 달이 없으므로 기록의 첫날과 비교 */
+  function monthly(all) {
+    const end = {}; all.forEach(x => { end[x.d.slice(0, 7)] = x; }); let was = all[0];
+    return Object.entries(end).map(([ym, x]) => { const o = { ym, v: x.v, d: x.v - was.v, gain: x.gain - was.gain, rate: was.v > 0 ? (x.v - was.v) / was.v : 0 }; was = x; return o; });
+  }
+
+  root.Assets = { fromSheet, flows, spent, banks, build, monthly, GROUPS, RESERVE };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

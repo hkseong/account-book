@@ -31,6 +31,14 @@ window.demoData = function (now) {
   add('kb', at(2, 8, 0), '출금 10,000원', '시외버스터미널 | 잔액 276,000원');
   card(at(5, 16, 5), '무신사', 189000, 'kbcard');
   raws.sort((a, b) => a.at < b.at ? -1 : 1);
+  // 알림을 받기 전 여덟 달은 가져온 내역으로
+  const old = [], past = (back, h, n, c, a, t) => old.push({ id: 'o' + old.length, at: at(back, h, 0), t: t || '지출', c, s: '', n, a, p: '저축예금' });
+  for (let back = 365; back > 125; back--) {
+    const k = Core.kst(now - back * 864e5);
+    if (k.day === 15) past(back, 10, '장학금', '급여', 1200000, '수입');
+    if (back % 3 === 0) past(back, 12, pick(['한마음국밥', '마라공방', '행복한식당']), '식비', -r(30000, 90000, 100));
+    if (back % 7 === 0) past(back, 18, pick(['무신사', '올리브영 광주점']), '온라인쇼핑', -r(50000, 170000, 100));
+  }
   // 가상의 증권 시트와 직접 적은 자산
   const dd = back => Core.kst(now - back * 864e5).date, sheet = { trades: [], tickers: [['A1', '미국 주식 ETF', 'KRW', ''], ['B1', '반도체 ETF', 'KRW', ''], ['C1', '금 ETF', 'KRW', '']], prices: [] };
   const T = (back, acct, t, code, q, p, memo) => sheet.trades.push([dd(back), acct, t, code, '', q, p, 'KRW', 1, 0, 0, 0, memo || '']), cash = (back, acct, t, a, memo) => { T(back, acct, t, '', 0, 0, memo); sheet.trades[sheet.trades.length - 1][9] = a; };
@@ -41,6 +49,6 @@ window.demoData = function (now) {
     if (buys[back]) { cash(back, 'ISA', '입금', 900000); T(back, 'ISA', '매수', 'A1', 70, Math.round(pa)); cash(back, '종합', '입금', 600000); T(back, '종합', '매수', 'B1', 14, Math.round(pb)); T(back, '종합', '매수', 'C1', 10, Math.round(pc)); }
   }
   cash(20, 'CMA', '입금', 200000, '문자자동 10:00 잔액=1712000');
-  const assets = [{ id: 'o1', name: '주택청약', group: 'save', amount: 1200000, at: dd(9) }];
-  return { raws, decisions, sheet, assets, rules: [{ id: 'd1', match: '토스페이먼츠', category: '생활비', name: '기숙사 세탁기', min: 1000, max: 2000 }] };
+  const assets = [{ id: 'o1', name: '주택청약', group: 'save', amount: 4200000, at: dd(9) }];
+  return { raws, old, decisions, sheet, assets, rules: [{ id: 'd1', match: '토스페이먼츠', category: '생활비', name: '기숙사 세탁기', min: 1000, max: 2000 }] };
 };

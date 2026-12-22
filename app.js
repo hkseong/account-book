@@ -5,7 +5,7 @@
   const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} } };
   const now = () => Date.now(), today = () => C.kst(now()), calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   const S = { api: store.get('abApi') || '', data: { raws: [], rules: [], decisions: {} }, book: null, worth: null, sec: null, secErr: '', waiting: false,
-    state: { tab: 'home', ym: today().ym, q: '', cat: '', line: 'invest', span: '90', nofix: store.get('abNofix') || '', cal: store.get('abCal') || '', open: {} } };
+    state: { tab: 'home', ym: today().ym, q: '', cat: '', line: 'all', span: '365', nofix: store.get('abNofix') || '', cal: store.get('abCal') || '', open: {} } };
   let pin = store.get('abPin') || ''; S.demo = !S.api; const st = S.state;
 
   // ───────── 서버 ─────────

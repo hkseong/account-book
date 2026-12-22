@@ -131,13 +131,24 @@ window.Views = S => {
   }
 
   // ───────── 자산 ─────────
-  const LINES = [['invest', '투자'], ['reserve', '비상금'], ['all', '전체']], SPANS = [['90', '3개월'], ['365', '1년'], ['0', '처음부터']];
+  const LINES = [['all', '전체'], ['invest', '투자'], ['reserve', '비상금']], SPANS = [['90', '3개월'], ['365', '1년'], ['0', '처음부터']];
+  const pct = v => `${v < 0 ? '−' : '+'}${Math.abs(v * 100).toFixed(1)}%`, signed = v => `${v < 0 ? '−' : '+'}${won(Math.abs(v))}`;
+  /** 늘어난 돈을 모은 돈과 투자로 번 돈으로 나눔 */
+  const split = (d, gain) => S.sec ? `${signed(d - gain)} 모으고, 투자로 ${won(Math.abs(gain))} ${gain >= 0 ? '벌었어요' : '잃었어요'}`.replace(/^\+/, '').replace(/^−(.*?) 모으고/, '$1 꺼내 쓰고') : '';
   function growth() {
     const st = S.state, from = +st.span ? C.kst(Date.now() - st.span * 864e5).date : '', l = S.worth.series[st.line].filter(x => x.d >= from); hover = null;
-    if (l.length < 2) return none(st.line === 'all' ? '은행 잔액은 알림이 온 날부터 알 수 있어요. 며칠 쌓이면 보여드릴게요.' : '이 기간에는 기록이 없어요.');
-    const put = st.line === 'invest', n = l.length, d = l[n - 1].v - l[0].v, moved = put ? l[n - 1].put - l[0].put : 0;
-    return `<p class="lead">${dot(l[0].d)}보다 <b>${won(Math.abs(d))} ${d >= 0 ? '늘었어요' : '줄었어요'}</b>${moved ? `<small>${moved > 0 ? '새로 넣은' : '뺀'} 돈 ${won(Math.abs(moved))}을 빼면 ${won(Math.abs(d - moved))} ${d >= moved ? '벌었어요' : '잃었어요'}</small>` : ''}</p>
-      ${line({ n, a: l.map(x => x.v), b: put ? l.map(x => x.put) : [], names: ['평가액', '넣은 돈'], ends: [dot(l[0].d), dot(l[n - 1].d)], label: `${dot(l[0].d)} ${won(l[0].v)}에서 ${won(l[n - 1].v)}`, tip: i => `<b>${dot(l[i].d)}</b>${won(l[i].v)}${put ? `<br>넣은 돈 ${won(l[i].put)}` : ''}` })}`;
+    if (l.length < 2) return none(st.line === 'all' ? '은행 알림이 며칠 쌓이거나 과거 내역을 가져오면 보여드릴게요.' : '이 기간에는 기록이 없어요.');
+    const all = st.line === 'all', put = st.line === 'invest', n = l.length, A = l[0], Z = l[n - 1], d = Z.v - A.v, moved = put ? Z.put - A.put : 0, rate = (x, y) => all && x.v > 0 ? ` (${pct((y.v - x.v) / x.v)})` : '';
+    const note = all ? split(d, Z.gain - A.gain) : moved ? `${moved > 0 ? '새로 넣은' : '뺀'} 돈 ${won(Math.abs(moved))}을 빼면 ${won(Math.abs(d - moved))} ${d >= moved ? '벌었어요' : '잃었어요'}` : '';
+    const grew = all && A.v > 0, size = grew ? `${Math.abs(d / A.v * 100).toFixed(1)}%` : won(Math.abs(d));
+    return `<p class="lead">${dot(A.d)}보다 <b>${size} ${d >= 0 ? '늘었어요' : '줄었어요'}</b>${grew ? `<small>${won(A.v)}에서 ${won(Z.v)}으로</small>` : ''}${note ? `<small>${note}</small>` : ''}</p>
+      ${line({ n, a: l.map(x => x.v), b: put ? l.map(x => x.put) : [], names: ['평가액', '넣은 돈'], ends: [dot(A.d), dot(Z.d)], label: `${dot(A.d)} ${won(A.v)}에서 ${won(Z.v)}`, tip: i => `<b>${dot(l[i].d)}</b>${won(l[i].v)}${rate(A, l[i])}${put ? `<br>넣은 돈 ${won(l[i].put)}` : ''}` })}`;
+  }
+  /** 달마다 성장률: 가운데 선 위는 늘어난 달, 아래는 줄어든 달 */
+  function rates() {
+    const l = Assets.monthly(S.worth.series.all).slice(-12); if (l.length < 2) return '';
+    const max = Math.max(...l.map(m => Math.abs(m.rate)), .001), up = Math.max(...l.map(m => m.rate), 0) / max, down = Math.max(...l.map(m => m.rate <= -.005 ? -m.rate : 0)) / max, H = 84;
+    return `<h3 class="sub2">달마다 성장률</h3><div class="rates">${l.map(m => { const h = Math.max(2, Math.abs(m.rate) / max * H), neg = m.rate <= -.005; return `<div class="${neg ? 'neg' : ''}" role="img" aria-label="${monthName(m.ym)} ${pct(m.rate)}, ${signed(m.d)}"><span class="v" style="height:${(up * H + 20).toFixed(0)}px">${neg ? '' : `<em>${Math.abs(m.rate * 100).toFixed(0)}</em><i style="height:${h.toFixed(0)}px"></i>`}</span><span class="w" style="height:${(down ? down * H + 20 : 0).toFixed(0)}px">${neg ? `<i style="height:${h.toFixed(0)}px"></i><em>−${Math.abs(m.rate * 100).toFixed(0)}</em>` : ''}</span><small>${+m.ym.slice(5)}월</small></div>`; }).join('')}</div><p class="sub">단위 %. 그 달에 늘어난 돈을 지난달 말 자산으로 나눈 값이에요.</p>`;
   }
   const plus = () => S.worth.groups.filter(g => g.total > 0), share = (v, all) => (v / all < .01 ? '1% 미만' : Math.round(v / all * 100) + '%');
   const assets = {
@@ -155,8 +166,8 @@ window.Views = S => {
       const row = a => { const sub = a.own ? `${a.auto ? (a.n ? '자동이체 반영' : '자동이체 대기') : '직접 입력'}${a.at ? ' · ' + dot(a.at) : ''}` : a.group === 'bank' ? `${a.sub ? a.sub + ' · ' : ''}${dot(a.at)} 알림` : a.group === 'reserve' ? `마지막 거래 ${dot(a.at)}` : `그중 현금 ${won(a.cash)}`, T = a.own ? 'button' : 'div';
         return `<${T} ${a.own ? `type="button" data-own="${esc(a.id)}"` : ''} class="it">${tile(a.group)}<span class="tx"><b>${esc(a.name)}</b><small>${esc(sub)}</small></span><span class="am">${won(a.value)}</span></${T}>`; };
       const hs = w.holdings.reduce((s, h) => s + h.value, 0) || 1, hm = w.holdings.length ? Math.max(1, w.holdings[0].value) : 1;
-      return `${demoNote()}${warn}${w.groups.map(g => `<div class="day" id="g-${g.key}"><h3>${g.name}</h3><span>${won(g.total)}</span></div>${g.list.map(row).join('')}`).join('')}
-        ${S.sec ? section('변화', `<div data-seg="line"></div>${growth()}<div data-seg="span"></div>`) : ''}
+      return `${demoNote()}${warn}${section('성장', `<div data-seg="line"></div>${growth()}<div data-seg="span"></div>${S.state.line === 'all' ? rates() : ''}`)}
+        ${w.groups.map(g => `<div class="day" id="g-${g.key}"><h3>${g.name}</h3><span>${won(g.total)}</span></div>${g.list.map(row).join('')}`).join('')}
         ${w.holdings.length ? section('투자 분포', fold('hold', w.holdings.map(h => `<div class="cat plain"><span class="tx"><b>${esc(h.name)}</b><span class="track"><i style="width:${Math.max(0, h.value / hm * 100).toFixed(1)}%"></i></span></span><span class="am">${won(h.value)}<small>${share(h.value, hs)}</small></span></div>`), 6), w.asof ? `<small>${dot(w.asof)} 종가</small>` : '') : ''}`;
     },
   };
