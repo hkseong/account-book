@@ -208,8 +208,10 @@
   }
   /** 푸시를 눌러서 열었을 때: 분류만 바로 고르는 화면 */
   function quick(id) {
-    const e = find(id);
+    const x = book.internal.find(i => i.id === id), e = find(id) || (x && book.entries.find(o => (o.src || []).includes(id))); // 카드 승인과 겹친 출금은 그 결제를 보여줌
+    if (!e && x) { const k = C.kst(x.at); return open(`${head(won(x.amount))}<p class="why">${esc(x.party || '')} · ${dayName(k.date)} ${k.time}</p><p><b>${esc(x.why)}</b>로 보고 쓴 돈에 넣지 않았어요. 따로 고를 것은 없어요.</p><button type="button" class="primary" data-act="close">확인</button>`); }
     if (!e) return go('review');
+    id = e.id;
     if (e.hidden || e.whole || e.dir === 'in' || !e.amount) return edit(id);
     const ok = e.status !== 'review', cats = [...C.CATEGORIES].sort((a, b) => (b.name === e.guess) - (a.name === e.guess));
     open(`${head(won(e.amount))}<p class="why">${esc(e.name)} · ${dayName(e.date)} ${e.time}${ok ? '' : ' · ' + esc(e.reason)}</p><div class="row"><div class="lb">${ok ? '분류가 다르면 바꿔주세요' : '무엇에 썼나요?'}</div><div class="chips">${cats.map(c => `<button type="button" class="chip" data-quick="${c.name}" data-id="${id}" aria-pressed="${ok && c.name === e.category}">${c.icon} ${c.name}</button>`).join('')}</div></div><div class="err"></div><button type="button" class="second" data-hide="${id}">지출 아님</button><button type="button" class="second" data-entry="${id}">자세히 적기 (내 몫, 메모)</button>`);
