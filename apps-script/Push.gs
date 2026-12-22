@@ -6,19 +6,21 @@
  * 스크립트 속성: VAPID_KEY(서명용 비밀키, 처음 켤 때 만듦), PUSH_SUBS(알림을 켠 기기 목록)
  */
 var WebPush = (function () {
-  const P = 2n ** 256n - 2n ** 224n + 2n ** 192n + 2n ** 96n - 1n, B = 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604bn;
-  const N = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
-  const G = [0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296n, 0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5n];
+  // Apps Script는 1n 같은 표기를 읽지 못해서 BigInt()로 만들어 둠
+  const [n0, n1, n2, n3, n4, n8, n96, n120, n127, n192, n224, n255, n256] = [0, 1, 2, 3, 4, 8, 96, 120, 127, 192, 224, 255, 256].map(BigInt);
+  const P = n2 ** n256 - n2 ** n224 + n2 ** n192 + n2 ** n96 - n1, B = BigInt('0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b');
+  const N = BigInt('0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551');
+  const G = [BigInt('0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296'), BigInt('0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5')];
   const mod = (a, m) => ((a % m) + m) % m;
-  const inv = (a, m) => { let [x, y, u, v] = [mod(a, m), m, 1n, 0n]; while (x > 1n) { const q = y / x; [x, y, u, v] = [y - q * x, x, v - q * u, u]; } return mod(u, m); };
+  const inv = (a, m) => { let [x, y, u, v] = [mod(a, m), m, n1, n0]; while (x > n1) { const q = y / x; [x, y, u, v] = [y - q * x, x, v - q * u, u]; } return mod(u, m); };
   // 야코비안 좌표: 곱셈마다 역원을 구하지 않아 빠름
-  const dbl = ([X, Y, Z]) => { if (!Z || !Y) return [0n, 1n, 0n]; const d = mod(Z * Z, P), g = mod(Y * Y, P), b = mod(X * g, P), a = mod(3n * (X - d) * (X + d), P), x = mod(a * a - 8n * b, P); return [x, mod(a * (4n * b - x) - 8n * g * g, P), mod((Y + Z) * (Y + Z) - g - d, P)]; };
+  const dbl = ([X, Y, Z]) => { if (!Z || !Y) return [n0, n1, n0]; const d = mod(Z * Z, P), g = mod(Y * Y, P), b = mod(X * g, P), a = mod(n3 * (X - d) * (X + d), P), x = mod(a * a - n8 * b, P); return [x, mod(a * (n4 * b - x) - n8 * g * g, P), mod((Y + Z) * (Y + Z) - g - d, P)]; };
   const add = (p, q) => { if (!p[2]) return q; if (!q[2]) return p; const z1 = mod(p[2] * p[2], P), z2 = mod(q[2] * q[2], P), u1 = mod(p[0] * z2, P), u2 = mod(q[0] * z1, P), s1 = mod(p[1] * q[2] * z2, P), s2 = mod(q[1] * p[2] * z1, P);
-    if (u1 === u2) return s1 === s2 ? dbl(p) : [0n, 1n, 0n]; const h = mod(u2 - u1, P), r = mod(s2 - s1, P), h2 = mod(h * h, P), h3 = mod(h * h2, P), v = mod(u1 * h2, P), x = mod(r * r - h3 - 2n * v, P); return [x, mod(r * (v - x) - s1 * h3, P), mod(p[2] * q[2] * h, P)]; };
-  const mul = (k, [x, y]) => { let r = [0n, 1n, 0n]; const p = [x, y, 1n]; for (let i = 255n; i >= 0n; i--) { r = dbl(r); if ((k >> i) & 1n) r = add(r, p); } const zi = inv(r[2], P), z2 = mod(zi * zi, P); return [mod(r[0] * z2, P), mod(r[1] * z2 * zi, P)]; };
+    if (u1 === u2) return s1 === s2 ? dbl(p) : [n0, n1, n0]; const h = mod(u2 - u1, P), r = mod(s2 - s1, P), h2 = mod(h * h, P), h3 = mod(h * h2, P), v = mod(u1 * h2, P), x = mod(r * r - h3 - n2 * v, P); return [x, mod(r * (v - x) - s1 * h3, P), mod(p[2] * q[2] * h, P)]; };
+  const mul = (k, [x, y]) => { let r = [n0, n1, n0]; const p = [x, y, n1]; for (let i = n255; i >= n0; i--) { r = dbl(r); if ((k >> i) & n1) r = add(r, p); } const zi = inv(r[2], P), z2 = mod(zi * zi, P); return [mod(r[0] * z2, P), mod(r[1] * z2 * zi, P)]; };
 
-  const big = b => b.reduce((s, x) => (s << 8n) | BigInt(x), 0n), bytes = (n, len) => { const o = Array(len).fill(0); for (let i = len - 1; i >= 0; i--) { o[i] = Number(n & 255n); n >>= 8n; } return o; };
-  const point = b => { if (b.length !== 65 || b[0] !== 4) throw new Error('기기 키가 잘못됐습니다.'); const x = big(b.slice(1, 33)), y = big(b.slice(33)); if (x >= P || y >= P || mod(y * y - x * x * x + 3n * x - B, P)) throw new Error('기기 키가 잘못됐습니다.'); return [x, y]; };
+  const big = b => b.reduce((s, x) => (s << n8) | BigInt(x), n0), bytes = (n, len) => { const o = Array(len).fill(0); for (let i = len - 1; i >= 0; i--) { o[i] = Number(n & n255); n >>= n8; } return o; };
+  const point = b => { if (b.length !== 65 || b[0] !== 4) throw new Error('기기 키가 잘못됐습니다.'); const x = big(b.slice(1, 33)), y = big(b.slice(33)); if (x >= P || y >= P || mod(y * y - x * x * x + n3 * x - B, P)) throw new Error('기기 키가 잘못됐습니다.'); return [x, y]; };
   const raw = ([x, y]) => [4, ...bytes(x, 32), ...bytes(y, 32)];
   const utf8 = s => { const o = []; for (const ch of s) { const c = ch.codePointAt(0); if (c < 0x80) o.push(c); else if (c < 0x800) o.push(192 | c >> 6, 128 | c & 63); else if (c < 0x10000) o.push(224 | c >> 12, 128 | c >> 6 & 63, 128 | c & 63); else o.push(240 | c >> 18, 128 | c >> 12 & 63, 128 | c >> 6 & 63, 128 | c & 63); } return o; };
   const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
@@ -37,13 +39,13 @@ var WebPush = (function () {
   const X2 = a => (a << 1 ^ (a & 128 ? 0x1b : 0)) & 255;
   const aes = key => { const w = []; for (let i = 0; i < 4; i++) w.push(key.slice(i * 4, i * 4 + 4)); for (let i = 4, rc = 1; i < 44; i++) { let t = w[i - 1]; if (i % 4 === 0) { t = [SB[t[1]] ^ rc, SB[t[2]], SB[t[3]], SB[t[0]]]; rc = X2(rc); } w.push(w[i - 4].map((v, j) => v ^ t[j])); } const rk = r => w.slice(r * 4, r * 4 + 4).flat();
     return blk => { let s = blk.map((v, i) => v ^ rk(0)[i]); for (let r = 1; r <= 10; r++) { s = s.map((_, i) => SB[s[(i + 4 * (i % 4)) % 16]]); if (r < 10) s = s.map((v, i) => { const c = i - i % 4, a = s.slice(c, c + 4), k = i % 4; return X2(a[k]) ^ X2(a[(k + 1) % 4]) ^ a[(k + 1) % 4] ^ a[(k + 2) % 4] ^ a[(k + 3) % 4]; }); const k = rk(r); s = s.map((v, i) => v ^ k[i]); } return s; }; };
-  const gcm = (key, iv, plain) => { const E = aes(key), h = big(E(Array(16).fill(0))), RR = 0xe1n << 120n, ctr = n => [...iv, ...bytes(BigInt(n), 4)];
-    const gm = x => { let z = 0n, v = h; for (let i = 127n; i >= 0n; i--) { if ((x >> i) & 1n) z ^= v; v = v & 1n ? v >> 1n ^ RR : v >> 1n; } return z; };
+  const gcm = (key, iv, plain) => { const E = aes(key), h = big(E(Array(16).fill(0))), RR = BigInt(0xe1) << n120, ctr = n => [...iv, ...bytes(BigInt(n), 4)];
+    const gm = x => { let z = n0, v = h; for (let i = n127; i >= n0; i--) { if ((x >> i) & n1) z ^= v; v = v & n1 ? v >> n1 ^ RR : v >> n1; } return z; };
     const out = []; for (let i = 0; i < plain.length; i += 16) { const k = E(ctr(i / 16 + 2)); plain.slice(i, i + 16).forEach((v, j) => out.push(v ^ k[j])); }
-    let y = 0n; for (let i = 0; i < out.length; i += 16) y = gm(y ^ big(out.slice(i, i + 16).concat(Array(16).fill(0)).slice(0, 16))); y = gm(y ^ BigInt(out.length * 8));
+    let y = n0; for (let i = 0; i < out.length; i += 16) y = gm(y ^ big(out.slice(i, i + 16).concat(Array(16).fill(0)).slice(0, 16))); y = gm(y ^ BigInt(out.length * 8));
     const t = E(ctr(1)), g = bytes(y, 16); return out.concat(t.map((v, i) => v ^ g[i])); };
 
-  const scalar = rnd => { const k = mod(big(rnd), N - 1n) + 1n; return k; };
+  const scalar = rnd => { const k = mod(big(rnd), N - n1) + n1; return k; };
   /** 본문 암호화. rnd: 안전한 난수 바이트를 n개 주는 함수 */
   function encrypt(text, p256dh, auth, rnd) {
     const ua = unb64(p256dh), a = unb64(auth), salt = rnd(16), d = scalar(rnd(32)), as = raw(mul(d, G)), shared = bytes(mul(d, point(ua))[0], 32);
