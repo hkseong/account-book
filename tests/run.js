@@ -1,0 +1,166 @@
+/* 실행: ./tests/run.sh  (맥에 들어 있는 jsc 사용, 설치할 것 없음) */
+load('core.js');
+let pass = 0, fail = 0;
+const eq = (name, got, want) => { const g = JSON.stringify(got), w = JSON.stringify(want); if (g === w) pass++; else { fail++; print(`✗ ${name}\n   나온 값 ${g}\n   기대 값 ${w}`); } };
+let n = 0;
+// 주의: '실제 양식' 묶음 말고는 모두 가상의 예시. 실제 체크카드·카카오페이 문구를 받으면 교체할 것
+const N = (app, at, title, body, id) => ({ id: id || 'n' + (++n), app, at: `2026-12-${at}:00+09:00`, title, subtitle: '', body });
+const P = (app, title, body) => { const r = Core.parse(N(app, '01T12:00', title, body)); return [r.kind, r.dir, r.amount, r.party]; };
+
+// 해석
+eq('체크카드 결제', P('hana', '하나은행', '체크카드 결제 8,500원 | 메가커피 중앙점 | 잔액 120,000원'), ['pay', 'out', 8500, '메가커피 중앙점']);
+eq('국민카드 승인', P('kbcard', '17,000원 결제', 'KB국민카드 ⎸ 김밥천국(일시불)'), ['pay', 'out', 17000, '김밥천국']);
+eq('출금', P('kb', '출금 48,000원', '카카오페이 잔액 52,000원'), ['move', 'out', 48000, '카카오페이']);
+eq('금액에 원이 없음', P('kb', 'KB국민은행', '12/01 14:20 123-**-456 홍길상회 출금 3,200 잔액 88,800'), ['move', 'out', 3200, '홍길상회']);
+eq('입금', P('kb', '입금 500,000원', '급여 | 잔액 552,000원'), ['move', 'in', 500000, '급여']);
+eq('페이 결제', P('kakaopay', '카카오페이', '12,000원 결제 완료\n행복식당'), ['pay', 'out', 12000, '행복식당']);
+eq('페이 송금', P('kakaopay', '카카오페이', '김민수님에게 12,000원을 보냈어요'), ['move', 'out', 12000, '김민수']);
+eq('페이 받음', P('kakaopay', '카카오페이', '김민수님이 12,000원을 보냈어요'), ['move', 'in', 12000, '김민수']);
+eq('자모 분리 한글', P('hana', '결제 1,000원'.normalize('NFD'), '이디야'.normalize('NFD')), ['pay', 'out', 1000, '이디야']);
+eq('두 글자 가게', P('hana', '체크카드 결제 1,000원', 'CU 중앙점'), ['pay', 'out', 1000, 'CU 중앙점']);
+eq('인증번호는 거래 아님', P('hana', '인증번호 [482910]', '12,000원 결제')[0], 'skip');
+eq('거절은 거래 아님', P('hana', '결제 거절', '12,000원 한도초과')[0], 'skip');
+eq('모르는 문구', P('hana', '공지', '점검이 있습니다')[0], 'unread');
+eq('할부', Core.parse(N('kbcard', '01T12:00', '300,000원 승인', '애플스토어 3개월 할부')).months, 3);
+eq('해외결제', Core.parse(N('hanacard', '01T12:00', '해외 승인', 'USD 20.00 OPENAI')).cur, { code: 'USD', amount: 20 });
+
+const B = (raws, rules, dec) => Core.build(raws, rules, dec);
+// 실제 양식 (2026-12-23 확인, 토스로 하나→국민 이체). 이름·계좌·잔액은 바꿔 적음. 하나은행은 전각 공백(\u3000)을 씀
+const HANA = (bal, acct) => `출금 10,000원 토스\u3000홍길동\u3000 잔액 ${bal}원\n12/23 01:00 ${acct || '123-******-45678'}`;
+const KB = bal => `홍*동님 12/23 01:00 123456-**-***789 홍길동 전자금융입금 10,000 잔액${bal}`;
+const real = (title, body, app) => { const r = Core.parse(N(app || 'auto', '23T01:00', title, body)); return [r.app, r.kind, r.dir, r.amount, r.balance, r.party]; };
+eq('실제 하나은행 출금', real('', HANA('300,000')), ['hana', 'move', 'out', 10000, 300000, '토스 홍길동']);
+eq('실제 하나은행: 제목과 본문이 나뉘어도 같음', real(...HANA('300,000').split('\n')), ['hana', 'move', 'out', 10000, 300000, '토스 홍길동']);
+eq('실제 국민은행 입금', real('입금 10,000원', KB('200,000')), ['kb', 'move', 'in', 10000, 200000, '홍길동']);
+{
+  const r = B([N('auto', '23T01:00', '', HANA('300,000')), N('auto', '23T01:00', '입금 10,000원', KB('200,000'))]);
+  eq('실제 하나→국민 이체는 지출도 수입도 아님', [r.entries.length, r.internal.length, r.gaps.length], [0, 2, 0]);
+}
+eq('같은 은행의 다른 계좌는 잔액을 섞지 않음', B([N('auto', '23T01:00', '', HANA('300,000')), N('auto', '23T02:00', '', HANA('50,000', '999-******-11111'))]).gaps.length, 0);
+// 체크카드 결제: 알림함 화면에서 확인한 항목(출금·금액·가게·계좌·잔액). 푸시의 거래 종류 단어는 아직 몰라서 여러 경우를 다 시험
+['체크카드출금', '현대카드출금', '카드출금', '전자금융출금', '출금', ''].forEach(w => {
+  const raw = N('auto', '23T00:11', '출금 3,000원', `홍*동님 12/23 00:11 123456-**-***789 행복PC중앙 ${w} 3,000 잔액497,000`), r = B([raw]);
+  eq('국민은행 체크카드 결제: ' + (w || '표시 없음'), [real(raw.title, raw.body), r.entries.length, Core.sum(Core.spend(r.entries))], [['kb', 'move', 'out', 3000, 497000, '행복PC중앙'], 1, 3000]);
+});
+{
+  const a = N('auto', '23T19:57', '입금 1원', '홍*동님 12/23 19:57 123456-**-***789 김밥손님 전자금융입금 1 잔액497,001'), b = N('auto', '23T20:00', '출금 3,000원', '홍*동님 12/23 20:00 123456-**-***789 행복PC중앙 체크카드출금 3,000 잔액494,001');
+  const r = B([a, b]); eq('1원 인증은 묻지 않고 잔액 계산에만 씀', [r.review.length, r.skipped.length, r.gaps.length], [1, 1, 0]);
+}
+eq('은행을 모르는 알림은 추측하지 않음', real('공지', '점검이 있습니다').slice(0, 2), ['auto', 'unread']);
+const brief = r => r.entries.map(e => [e.name, e.dir, e.amount, e.share, e.category, e.status]);
+
+eq('카드 승인+계좌 출금은 한 건', brief(B([N('kbcard', '01T12:00', '9,000원 결제', '김밥천국'), N('kb', '01T12:01', '출금 9,000원', '체크카드 잔액 91,000원')])), [['김밥천국', 'out', 9000, 9000, '식비', 'ok']]);
+eq('세탁기 연달아 두 번은 두 건', B([N('hana', '01T20:00', '결제 1,500원', '코인엠'), N('hana', '01T20:01', '결제 1,500원', '코인엠')]).entries.length, 2);
+eq('내 은행끼리 이체', B([N('hana', '01T12:00', '출금 100,000원', '홍길동 잔액 0원'), N('kb', '01T12:00', '입금 100,000원', '홍길동 잔액 100,000원')]).entries.length, 0);
+eq('페이 결제와 은행 출금 짝', brief(B([N('hana', '01T12:00', '출금 12,000원', '카카오페이 잔액 5,000원'), N('kakaopay', '01T12:00', '카카오페이', '12,000원 결제 완료\n행복식당')])), [['행복식당', 'out', 12000, 12000, '식비', 'ok']]);
+{
+  const r = B([N('hana', '01T12:00', '출금 20,000원', '카카오페이'), N('kakaopay', '01T12:00', '카카오페이', '12,000원 결제 완료\n행복식당'), N('hana', '01T13:00', '입금 8,000원', '카카오페이')]);
+  eq('만 원 단위 충전 뒤 남은 돈 회수', brief(r), [['행복식당', 'out', 12000, 12000, '식비', 'ok']]);
+}
+{
+  const r = B([N('hana', '01T12:00', '출금 12,000원', '카카오페이')]);
+  eq('용도 모르는 페이 출금은 확인함으로', [r.review.length, r.entries[0].ask, r.entries[0].share], [1, 'category', 12000]);
+}
+{
+  const raws = [N('hana', '01T19:00', '체크카드 결제 48,000원', '수원갈비', 'meal'), N('kakaopay', '02T10:00', '카카오페이', '김민수님이 36,000원을 보냈어요', 'back'), N('hana', '02T10:05', '입금 36,000원', '카카오페이')];
+  const r = B(raws);
+  eq('정산 후보 제안', [r.review.length, r.review[0].candidates[0].id, r.review[0].candidates[0].note], [1, 'meal', '4명 중 3명 몫']);
+  eq('확정 전엔 지출 그대로', Core.sum(Core.spend(r.entries)), 48000);
+  const c = B(raws, [], { back: { settles: 'meal' } });
+  eq('정산 확정 → 내 몫만 지출', [Core.sum(Core.spend(c.entries)), c.review.length], [12000, 0]);
+  eq('정산을 결제 제외 뒤에도 깨지지 않음', B(raws.slice(1), [], { back: { settles: 'meal' } }).review.length, 1);
+}
+eq('송금은 용도를 물음', B([N('kakaopay', '01T19:00', '카카오페이', '김민수님에게 12,000원을 보냈어요')]).review[0].ask, 'send');
+eq('취소', B([N('hana', '01T12:00', '결제 9,000원', '이디야'), N('hana', '02T12:00', '결제 취소 9,000원', '이디야')]).entries.length, 0);
+eq('카드대금은 지출 아님', Core.spend(B([N('hana', '01T12:00', '출금 300,000원', '카드대금')]).entries).length, 0);
+eq('광고 단어가 섞인 결제도 기록', P('hana', '결제 완료 5,000원', '이벤트플라워')[0], 'pay');
+
+// 규칙
+const wash = [{ match: '토스페이먼츠', category: '생활·세탁', name: '기숙사 세탁기', min: 1000, max: 2000 }];
+eq('대행사 + 금액대 규칙', brief(B([N('hana', '01T20:00', '결제 1,500원', '토스페이먼츠'), N('hana', '01T21:00', '결제 39,000원', '토스페이먼츠')], wash)).map(x => [x[0], x[4], x[5]]), [['기숙사 세탁기', '생활·세탁', 'ok'], ['토스페이먼츠', '', 'review']]);
+eq('겹치는 규칙은 물음', Core.classify('토스페이먼츠', 1500, 20, wash.concat({ match: '토스페이먼츠', category: '식비', min: 1000, max: 3000 })).category, '');
+eq('자정 넘는 시간대', Core.classify('가게', 100, 1, [{ match: '가게', category: '기타', from: 22, to: 2 }]).category, '기타');
+eq('직접 지정이 규칙보다 우선', B([N('hana', '01T20:00', '결제 1,500원', '토스페이먼츠', 'z')], wash, { z: { category: '식비' } }).entries[0].category, '식비');
+
+// 누락 감지
+eq('잔액이 이어지면 이상 없음', B([N('kb', '01T10:00', '출금 1,000원', '가 잔액 9,000원'), N('kb', '01T11:00', '출금 2,000원', '나 잔액 7,000원')]).gaps.length, 0);
+eq('잔액이 안 이어지면 누락', B([N('kb', '01T10:00', '출금 1,000원', '가 잔액 9,000원'), N('kb', '01T11:00', '출금 2,000원', '나 잔액 4,000원')]).gaps.map(g => g.diff), [-3000]);
+
+// 날짜
+eq('한국 시간 자정 경계', Core.kst('2026-12-31T15:30:00Z').date, '2027-01-01');
+eq('달 이동', [Core.shiftYm('2026-01', -1), Core.shiftYm('2026-12', 1), Core.daysIn('2028-02')], ['2025-12', '2027-01', 29]);
+{
+  const m = i => ({ id: 's' + i, app: 'kbcard', at: `2026-${String(i).padStart(2, '0')}-05T09:00:00+09:00`, title: '13,500원 승인', body: '넷플릭스' });
+  eq('구독 찾기', Core.recurring(B([9, 10, 11, 12].map(m)).entries, Date.parse('2026-12-20')).map(x => [x.name, x.amount]), [['넷플릭스', 13500]]);
+}
+// 뱅크샐러드 파일 (지어낸 내역)
+{
+  const H = ['날짜', '시간', '타입', '대분류', '소분류', '내용', '금액', '화폐', '결제수단', '메모'], D = 46357; // 2026-12-01
+  const R = (h, t, c, s, n, a, p, u) => [D, h / 24, t, c, s, n, a, u || 'KRW', p || '저축예금', null];
+  const O = rows => Core.fromBanksalad([H, ...rows]), run = (rows, raws, rules, dec) => Core.build(raws || [], rules || [], dec || {}, O(rows).rows);
+  const net = r => Core.month(r.entries, '2026-12').total;
+  const buy = R(12, '지출', '식비', '한식', '행복식당', -9000);
+  eq('엑셀 날짜는 한국 시간', O([buy]).rows[0].at, '2026-12-01T03:00:00.000Z');
+  eq('다시 가져와도 같은 id, 같은 초 두 건은 다른 id', [O([buy, buy]).rows[0].id === O([buy]).rows[0].id, new Set(O([buy, buy]).rows.map(r => r.id)).size], [true, 2]);
+  eq('외화·0원은 넣지 않음', [O([R(1, '지출', '식비', '', 'a', -5, '', 'USD'), R(1, '지출', '식비', '', 'a', 0)]).rows.length, O([R(1, '지출', '식비', '', 'a', -5, '', 'USD')]).bad], [0, 1]);
+  let bad = ''; try { Core.fromBanksalad([['a']]); } catch (e) { bad = e.message; } eq('다른 파일 거부', /아니에요/.test(bad), true);
+  eq('내 계좌끼리 이체 제외', run([R(1, '이체', '내계좌이체', '', '나', -5e4, 'A'), R(1, '이체', '내계좌이체', '', '나', 5e4, 'B')]).entries.length, 0);
+  eq('적금·청약 납입은 지출 아님', net(run([R(1, '지출', '건강', '', '12345678901234', -1e5), R(2, '지출', '교육/학습', '', '123**22 ,2601-34회차', -1e5)])), 0);
+  eq('취소된 결제 제외', run([buy, R(13, '지출', '식비', '한식', '행복식당', 9000)]).entries.length, 0);
+  eq('짝 없는 환불은 뺌', net(run([buy, R(13, '지출', '식비', '한식', '다른식당', 2000)])), 7000);
+  eq('친구에게 받은 정산은 뺌', net(run([buy, R(13, '이체', '이체', '', '김*수', 4500, '카카오페이 머니')])), 4500);
+  const rent = [R(1, '이체', '이체', '', '토스 홍길동', -3e5), R(2, '이체', '이체', '', '토스 홍길동', -3e5)], q = run(rent);
+  eq('모르는 송금은 묶어서 한 번 묻고, 답하기 전엔 세지 않음', [q.asks.length, q.asks[0].n, q.review.length, net(q)], [1, 2, 0, 0]);
+  const w = run(rent, [], [{ match: '토스 홍길동', dir: 'out', category: '기타' }]); eq('묶음 답이 모두에 적용', [w.asks.length, net(w)], [0, 6e5]);
+  eq('지출 아님 규칙', net(run(rent, [], [{ match: '토스 홍길동', dir: 'out', hide: true }])), 0);
+  const S = [{ amount: 4e5, category: '교통', name: '차 할부' }, { amount: 12e4, category: '생활·세탁', name: '기숙사비' }], sp = [{ match: '토스 홍길동', dir: 'out', category: '교통', min: 52e4, max: 52e4, split: S }];
+  const s = run([R(1, '이체', '이체', '', '토스 홍길동', -52e4)], [], sp);
+  eq('한 번에 보낸 돈을 용도별로 나눔', [s.entries.map(e => [e.name, e.amount, e.category]), net(s)], [[['차 할부', 4e5, '교통'], ['기숙사비', 12e4, '생활·세탁']], 52e4]);
+  eq('알림으로 온 같은 송금도 나눔', B([N('auto', '01T01:00', '', HANA('300,000').replace('10,000원', '520,000원'))], sp).entries.map(e => e.amount), [4e5, 12e4]);
+  eq('다른 금액에는 적용 안 함', run([R(1, '이체', '이체', '', '토스 홍길동', -6e5)], [], sp).asks.length, 1);
+  eq('빌렸다 갚은 돈은 없던 일', run([R(1, '이체', '이체', '', '홍길동', 7e4, 'A'), R(9, '이체', '이체', '', '토스 홍길동', -7e4, 'B')]).entries.length, 0);
+  eq('모르겠어요는 그때까지만', [run(rent, [], [{ match: '토스 홍길동', dir: 'out', category: '기타', until: '2026-12-31T00:00:00Z' }]).asks.length, run(rent, [], [{ match: '토스 홍길동', dir: 'out', category: '기타', until: '2026-11-01T00:00:00Z' }]).asks.length], [0, 1]);
+  const al = [N('hana', '01T12:01', '결제 9,000원', '행복식당', 'al')];
+  eq('알림과 겹치면 한 번만', [net(run([buy], al)), net(run([buy], al, [], { al: { category: '교육' } }))], [9000, 9000]);
+  eq('손댄 알림이 우선', run([buy], al, [], { al: { category: '교육' } }).entries.map(e => e.category), ['교육']);
+  eq('시각이 다르면 별개 결제', net(run([buy], [N('hana', '01T18:00', '결제 9,000원', '행복식당')])), 18000);
+}
+// 자산: 모두 지어낸 숫자
+load('assets.js');
+{
+  const T = (d, acct, kind, code, q, p, ccy, fx, a, memo) => [d, acct, kind, code, code, q, p, ccy || 'KRW', fx || 1, a, 0, 0, memo || ''];
+  const raw = { tickers: [['AAA', '가나다', 'KRW', '가'], ['SOXX', '반도체', 'USD', '']], prices: [['2026-11-02', 'USDKRW', 1000], ['2026-11-02', 'AAA', 110], ['2026-11-02', 'SOXX', 150], ['2026-11-04', 'SOXX', 150.14], ['2026-11-05', 'SOXX', 160], ['2026-11-05', 'AAA', 120]],
+    trades: [T('2026-11-02', 'ISA', '입금', '', 0, 0, '', 1, 100000), T('2026-11-02', 'ISA', '매수', 'AAA', 100, 100, '', 1, 10000), T('2026-11-02', '종합', '입금', '', 0, 0, '', 1, 1000000), T('2026-11-02', '종합', '환전', '', 0, 0, '', 1000, 900000), T('2026-11-03', '종합', '매수', 'SOXX', 2, 450, 'USD', 1, 900),
+      T('2026-11-03', 'CMA', '입금', '', 0, 0, '', 1, 900000, '문자자동 09:00 잔액=900000'), T('2026-11-03', 'CMA', '입금', '', 0, 0, '', 1, 900000, '엑셀 이체입금'),
+      T('2026-11-06', 'CMA', '출금', '', 0, 0, '', 1, 300000, '문자자동 22:41 잔액=600005'), T('2026-11-07', 'CMA', '출금', '', 0, 0, '', 1, 50000, '문자자동 9:29 잔액=550005'), T('2026-11-08', 'CMA', '출금', '', 0, 0, '', 1, 70000, '문자자동 10:00 잔액=480005'), T('2026-11-08', 'ISA', '입금', '', 0, 0, '', 1, 70000, '문자자동 10:00 잔액=160000')] };
+  const sec = Assets.fromSheet(raw), b = [N('kb', '01T10:00', '입금 1,000원', '급여 | 잔액 5,000원')], v = Assets.build(sec, b, [{ id: 'o', name: '청약', group: 'save', amount: 200000 }], '2026-12-02'), A = Object.fromEntries(v.accounts.map(a => [a.name, Math.round(a.value)]));
+  eq('계좌별 잔고 (문자 잔액 우선, 분할 반영, 엑셀 중복 제외)', A, { ISA: 172000, 종합: 1060000, CMA: 480005, 국민은행: 5000, 청약: 200000 });
+  eq('총자산', Math.round(v.total), 1917005);
+  eq('넣은 돈', v.put, 1170000);
+  eq('소급 조정된 분할 전 시세도 끊기지 않음', v.series.invest.filter(x => x.d >= '2026-11-03' && x.d <= '2026-11-05').map(x => Math.round(x.v)), [1101000, 1101840, 1162000]);
+  eq('분포 합 = 투자', Math.round(v.holdings.reduce((s, h) => s + h.value, 0)), Math.round(v.invest));
+  const f = Assets.flows(sec), old = [{ id: 'k1', at: '2026-11-07T00:29:30Z', t: '이체', c: '내계좌이체', s: '', n: '홍길동', a: 50000, p: '저축예금' }], sp = Assets.spent(f, [], old, Date.parse('2026-12-01'));
+  eq('비상금에서 바로 쓴 돈만 고름', sp.map(x => x.a), [-300000]);
+  eq('다시 읽어도 같은 id', Assets.flows(Assets.fromSheet(raw))[1].id, f[1].id);
+  const ask = Core.build([], [], {}, sp); eq('무엇인지 한 번 물음', ask.asks.map(g => [g.party, g.total]), [['CMA 출금', 300000]]);
+  eq('답하면 지출', Core.build([], [{ match: 'CMA 출금', dir: 'out', category: '쇼핑', name: '노트북', min: 300000, max: 300000 }], {}, sp).entries.map(e => [e.name, e.category, e.share, e.hidden]), [['노트북', '쇼핑', 300000, false]]);
+  const mv = Core.build([N('kb', '03T10:00', '출금 40,000원', '토스 홍길동 | 잔액 1,000원')], [], {}, [], [{ id: 'z', at: '2026-12-03T01:01:00Z', acct: 'CMA', dir: 'in', amount: 40000 }]);
+  eq('은행에서 증권으로 옮긴 돈은 지출 아님', [mv.entries.length, mv.internal[0].why], [0, '내 증권 계좌와 이체']);
+  const late = Core.build([N('hana', '03T10:00', '입금 300,000원', '홍길동')], [], {}, [{ ...sp[0], at: '2026-12-03T00:59:00Z' }], [{ id: 'z', at: '2026-12-03T00:59:00Z', acct: 'CMA', dir: 'out', amount: 300000 }]);
+  eq('늦게 온 은행 알림과도 짝지음', [late.entries.length, late.asks.length], [0, 0]);
+  const auto = Assets.fromSheet({ tickers: [['QQ', '큐', 'USD', '']], prices: [['2026-11-02', 'USDKRW', 1000], ['2026-11-02', 'QQ', 10]], trades: [T('2026-11-02', '종합', '입금', '', 0, 0, '', 1, 50000, '문자자동 09:00 잔액=50000'), T('2026-11-03', '종합', '매수', 'QQ', 2, 10, 'USD', '', 20, '문자자동 01:00 주문번호=1 '), T('2026-11-05', '종합', '입금', '', 0, 0, '', 1, 10000, '문자자동 09:00 잔액=40000'), T('2026-11-06', '종합', '매수', 'QQ', 1, 10, 'USD', '', 10, '문자자동 01:00 주문번호=2 ')] });
+  eq('자동환전된 매수를 두 번 빼지 않음', Math.round(Assets.build(auto, [], [], '2026-12-02').total), 60000);
+  {
+    const own = [{ id: 'c', name: '청약', group: 'save', amount: 1000000, since: '2026-12-01T00:00:00Z', feed: ['123400', '주택청약'] }];
+    const pay = [N('auto', '26T20:00', '', '홍*동님 12/26 20:00 123456-**-***789 123400**11 ,2612-45회차 자동이체출금 50,000 잔액100,000', 'p1'), N('auto', '27T09:00', '', '홍*동님 12/27 09:00 123456-**-***789 김밥천국 체크카드출금 5,000 잔액95,000', 'p2')];
+    const file = [{ id: 'f1', at: '2026-12-26T11:00:30Z', t: '이체', c: '내계좌이체', s: '', n: '123400**11 ,2612-45회차', a: -50000, p: 'KB' }, { id: 'f0', at: '2026-11-26T11:00:00Z', t: '이체', c: '내계좌이체', s: '', n: '123400**11 ,2611-44회차', a: -50000, p: 'KB' }];
+    const val = (r, o) => Assets.build(null, r, own, '2026-12-28', o).accounts.find(a => a.id === 'c');
+    eq('적금: 적은 뒤의 자동이체만 더함', [val(pay, []).value, val(pay, []).n], [1050000, 1]);
+    eq('적금: 알림과 파일에 같은 이체가 있어도 한 번', val(pay, file).value, 1050000);
+    eq('적금: 이체는 지출 아님', Core.build(pay, [], {}, [], [], own[0].feed).entries.map(e => [e.amount, e.hidden, e.status]), [[50000, true, 'ok'], [5000, false, 'ok']]);
+    eq('글자를 안 적은 자산은 그대로', Assets.build(null, pay, [{ ...own[0], feed: [] }], '2026-12-28').accounts.find(a => a.id === 'c').value, 1000000);
+  }
+  eq('증권 연결이 없어도 계산', Assets.build(null, b, [], '2026-12-02').total, 5000);
+}
+print(`${pass}개 통과, ${fail}개 실패`);
+if (fail) throw new Error('테스트 실패');

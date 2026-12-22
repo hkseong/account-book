@@ -1,0 +1,478 @@
+/**
+ * Account Book 핵심 로직 (화면·구글과 무관한 순수 함수)
+ * 알림 원문 + 규칙 + 내가 내린 결정 → 가계부. 매번 원문부터 다시 계산하므로 파서를 고치면 지난 알림도 새로 해석된다.
+ *
+ * 하나·국민은행의 계좌이체 입출금은 실제 문구로 확인했다. 체크카드 결제와 카카오페이는 아직 못 봐서 공통 단어(결제/출금/잔액…)로 읽는다.
+ * 실제 알림이 쌓이면 tests/run.js에 예시를 추가하고 여기를 다듬을 것.
+ */
+(function (root) {
+  'use strict';
+
+  const CATEGORIES = [
+    ['식비', '🍚'], ['카페·간식', '☕'], ['편의점·마트', '🛒'], ['교통', '🚌'], ['생활·세탁', '🧺'], ['쇼핑', '🛍️'],
+    ['구독·통신', '📱'], ['문화·여가', '🎬'], ['건강', '💊'], ['교육', '📚'], ['경조사·선물', '🎁'], ['기타', '📎'],
+  ].map(([name, icon]) => ({ name, icon }));
+
+  // 앱 이름표(단축어에서 보내는 값) → 화면 이름. type: bank=계좌, card=카드, wallet=카카오페이
+  const APPS = {
+    hana: { name: '하나은행', type: 'bank' }, kb: { name: '국민은행', type: 'bank' },
+    hanacard: { name: '하나카드', type: 'card' }, kbcard: { name: '국민카드', type: 'card' },
+    kakaopay: { name: '카카오페이', type: 'wallet' }, manual: { name: '직접 입력', type: 'manual' },
+    bs: { name: '뱅크샐러드', type: 'import' }, // 파일로 가져온 과거 내역
+    auto: { name: '은행', type: 'bank' }, // 단축어 하나로 여러 은행을 받을 때. 계좌번호 모양으로 은행을 알아냄
+  };
+
+  // 이름만으로는 실제 가게를 알 수 없는 결제대행사
+  const PG = /토스페이먼츠|나이스페이|NICE|이니시스|KCP|다날|페이코|네이버페이|카카오페이|헥토|세틀뱅크|갤럭시아|페이레터|KSNET|KICC|스마트로|한국정보통신|PAYU|나이스_?결제/i;
+  const KAKAO = /카카오\s*페이|kakao\s*pay|카카오머니/i;
+  const CARD_BILL = /카드\s*대금|(하나|국민|KB)\s*카드(?!.*(결제|승인))/i;
+  const INVEST = /증권|적금|예금|청약|펀드/;
+
+  const KEYWORDS = [
+    ['카페·간식', /스타벅스|투썸|이디야|메가(엠지씨)?커피|컴포즈|빽다방|커피|카페|베이커리|파리바게|뚜레쥬르|던킨|배스킨|디저트/i],
+    ['편의점·마트', /CU\b|씨유|GS\s?25|세븐일레븐|이마트|홈플러스|롯데마트|하나로|(?<!스)마트|편의점|다이소|지에스25|코레일유통/i],
+    ['교통', /택시|카카오\s?T\b|코레일(?!유통)|KTX|SRT|버스|지하철|티머니|고속|주유|쏘카|항공|철도|전기차|자동차환|주차/i],
+    ['구독·통신', /넷플릭스|NETFLIX|유튜브|YOUTUBE|스포티파이|SPOTIFY|APPLE|애플|멜론|디즈니|티빙|웨이브|SKT|SK텔레콤|\bKT(?=\d{6}|\b)|LG\s?U|통신|OPENAI|CLAUDE|ANTHROPIC|GOOGLE/i],
+    ['쇼핑', /쿠팡(?!이츠)|11번가|지마켓|무신사|올리브영|네이버쇼핑|유니클로|오늘의집/i],
+    ['식비', /배달의민족|우아한형제|요기요|쿠팡이츠|식당|김밥|국밥|치킨|피자|버거|맥도날드|롯데리아|분식|갈비|고기|삼겹|초밥|스시|라멘|학식|푸드|푸디스트|반점|마라/i],
+    ['생활·세탁', /세탁|페이오티|런드리|워시|빨래|미용|헤어|관리비|전기요금|가스/i],
+    ['건강', /약국|병원|의원|치과|안과|피트니스|헬스|짐\b/i],
+    ['문화·여가', /CGV|메가박스|롯데시네마|노래|PC방|피씨방|볼링|STEAM|스팀|XSOLLA|티켓|인터파크/i],
+    ['교육', /서점|교보|예스24|알라딘|인쇄|복사|학원|강의|등록금/i],
+  ];
+
+  const DAY = 864e5, MIN = 6e4;
+  const norm = s => String(s == null ? '' : s).normalize('NFC').replace(/\r/g, '').replace(/[ \t\u00a0\u3000]+/g, ' ').trim();
+  const keyOf = s => norm(s).replace(/\s+/g, '').toLowerCase();
+  const num = s => +String(s).replace(/,/g, '');
+  const won = n => Math.round(n).toLocaleString('ko-KR') + '원';
+
+  /** 한국 시간 기준 날짜 조각 (기기 시간대와 무관) */
+  function kst(at) {
+    const d = new Date(new Date(at).getTime() + 9 * 36e5), p = n => String(n).padStart(2, '0');
+    const y = d.getUTCFullYear(), m = p(d.getUTCMonth() + 1), day = p(d.getUTCDate());
+    return { ym: `${y}-${m}`, date: `${y}-${m}-${day}`, day: d.getUTCDate(), hour: d.getUTCHours(), time: `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`, dow: d.getUTCDay() };
+  }
+  const daysIn = ym => new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7), 0)).getUTCDate();
+  const shiftYm = (ym, n) => { const d = new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7) - 1 + n, 1)); return d.toISOString().slice(0, 7); };
+
+  // ───────── 알림 한 건 해석 ─────────
+  const NOISE = [
+    /(현대|삼성|신한|롯데|우리|비씨|BC|농협|NH|하나|국민|KB)?\s?(체크)?카드\s?(출금|결제|승인|사용)/g,
+    /\[[^\]]*(발신|은행|카드|페이|알림)[^\]]*\]/g, /(KB)?국민은행|하나은행|KB국민(체크|카드)?|(하나|국민)(체크)?카드|카카오페이머니|KB스타뱅킹|하나원큐|KB\s?Pay/gi,
+    /잔액\s*:?\s*[\d,]+\s*원?/g, /누적\s*(금액)?\s*:?\s*[\d,]+\s*원?/g,
+    /\d{4}[-./]\d{1,2}[-./]\d{1,2}|\d{1,2}[/.]\d{1,2}(?=\s|$)|\d{1,2}월\s?\d{1,2}일/g, /\d{1,2}:\d{2}(:\d{2})?/g,
+    /[\d*]{2,}[-*][\d*-]*\*[\d*-]*|\d{2,}-\d{2,}-\d{2,}/g, /\(\d{3,4}\)/g, /[가-힣]\*[가-힣]?\s?님?/g,
+    /(USD|EUR|JPY|CNY|GBP)\s*[\d,.]+/g, /-?[\d,]+\s*원/g, /\b\d{1,3}(,\d{3})+\b/g, /\d+\s*개월(\s*할부)?/g,
+    /체크카드|신용카드|스마트폰|인터넷뱅킹|전자금융|오픈뱅킹|타행|당행|입출금|자동이체|일시불|할부|해외|국내/g,
+    /(결제|승인|취소|출금|입금|이체|송금|환불|사용|완료|성공|안내|알림|내역)(이|가|을|를)?\s*(되었|됐|완료|했)?(습니다|어요|습니다\.)?/g,
+  ];
+
+  function partyOf(text) {
+    const segs = text.split(/\n|\||⎸|·|\/(?!\d)/).map(s => {
+      NOISE.forEach(re => { s = s.replace(re, ' '); });
+      return s.replace(/\(\s*\)/g, ' ').replace(/^[\s:()\-,.!~]+|[\s:(\-,.!~]+$/g, '').replace(/\s+/g, ' ').trim();
+    }).filter(s => /[가-힣A-Za-z]{2,}/.test(s) || /^[A-Z]{2}\b/.test(s));
+    return segs.sort((a, b) => b.length - a.length)[0] || '';
+  }
+
+  // 계좌번호 모양 (일부가 *로 가려져 옴): 하나 3-6-5, 국민 6-2-6
+  const ACCOUNTS = [['hana', /(?<![\d*-])[\d*]{3}-[\d*]{6}-[\d*]{5}(?![\d*-])/], ['kb', /(?<![\d*-])[\d*]{6}-[\d*]{2}-[\d*]{6}(?![\d*-])/]];
+  function accountOf(text) {
+    for (const [app, re] of ACCOUNTS) { const m = text.match(re); if (m) return { app, acct: m[0] }; }
+    return null;
+  }
+
+  /** @returns kind: pay 결제 / move 입출금·송금 / charge 충전 / cancel 취소 / skip 거래 아님 / unread 읽지 못함 */
+  function parse(raw) {
+    const text = [raw.title, raw.subtitle, raw.body].map(norm).filter(Boolean).join('\n'), acc = accountOf(text);
+    let app = APPS[raw.app] ? raw.app : 'auto';
+    if (app === 'auto' && acc) app = acc.app;
+    const type = APPS[app].type;
+    const base = { id: raw.id, at: raw.at, app, type, acct: acc ? acc.acct : '', dir: 'out', amount: 0, balance: null, party: '', person: false, cur: null, months: 0 };
+    if (type === 'manual') {
+      const m = raw.entry || {};
+      return { ...base, kind: 'pay', dir: m.dir === 'in' ? 'in' : 'out', amount: +m.amount || 0, party: norm(m.party), manualCat: m.category || '' };
+    }
+    if (!text) return { ...base, kind: 'unread' };
+    if (/인증\s*번호|OTP|일회용|로그인|비밀번호/i.test(text)) return { ...base, kind: 'skip', why: '인증·보안 알림' };
+    if (/\(광고\)|이벤트|혜택|쿠폰/.test(text) && !/출금|입금|승인|결제\s*(완료|되)/.test(text)) return { ...base, kind: 'skip', why: '광고' };
+    if (/거절|결제\s*실패|한도\s*초과|잔액\s*부족/.test(text)) return { ...base, kind: 'skip', why: '승인되지 않은 결제' };
+
+    const bal = text.match(/잔액\s*:?\s*([\d,]+)/);
+    const rest = text.replace(/(잔액|누적\s*(금액)?)\s*:?\s*[\d,]+\s*원?/g, ' ');
+    const fx = rest.match(/(USD|EUR|JPY|CNY|GBP)\s*([\d,.]+)/);
+    const amt = rest.match(/([\d,]*\d)\s*원/) || rest.match(/(?:출금|입금|결제|승인|이체|송금|취소)\s*:?\s*([\d,]*\d)(?![\d:/*-])/) || rest.match(/\b(\d{1,3}(?:,\d{3})+)\b/);
+    const amount = amt ? num(amt[1]) : 0;
+    const out = { ...base, amount, balance: bal ? num(bal[1]) : null, months: +(rest.match(/(\d+)\s*개월/) || [])[1] || 0 };
+    if (!amount && fx) out.cur = { code: fx[1], amount: num(fx[2]) };
+    if (!amount && !fx) return { ...out, kind: 'unread' };
+
+    if (type === 'wallet') {
+      const to = rest.match(/([^\s\n]+?)\s?님(?:에게|께)/), from = rest.match(/([^\s\n]+?)\s?님(?:이|으로부터|에게서)/);
+      if (/충전/.test(rest) && !/결제/.test(rest)) return { ...out, kind: 'charge', dir: 'in' };
+      if (/에게서|받았|받으|입금|도착/.test(rest) || (from && /보냈|보내/.test(rest))) return { ...out, kind: 'move', dir: 'in', party: ((from || [])[1] || partyOf(rest)), person: true };
+      if (to || /송금|보냈/.test(rest)) return { ...out, kind: 'move', party: ((to || [])[1] || partyOf(rest)), person: true };
+    }
+    const kakaoParty = KAKAO.test(rest);
+    out.party = partyOf(type === 'wallet' ? rest.replace(new RegExp(KAKAO.source, 'gi'), ' ') : rest) || (kakaoParty ? '카카오페이' : '');
+    if (type === 'bank' && kakaoParty) out.party = '카카오페이';
+    if (/취소|환불/.test(rest)) return { ...out, kind: 'cancel', dir: 'in' };
+    if (/입금/.test(rest) && type === 'bank' && amount === 1) return { ...out, kind: 'skip', dir: 'in', why: '1원 계좌 인증' };
+    if (/입금/.test(rest)) return { ...out, kind: 'move', dir: 'in' };
+    if (/결제|승인/.test(rest) || (/체크카드/.test(rest) && !/출금|이체/.test(rest))) return { ...out, kind: 'pay' };
+    if (/출금|이체|송금/.test(rest)) return { ...out, kind: 'move' };
+    return { ...out, kind: 'unread' };
+  }
+
+  // ───────── 분류 ─────────
+  function ruleFits(r, party, amount, hour, dir, at) {
+    if (r.until && at && new Date(at) > new Date(r.until)) return false; // '모르겠어요'는 그때까지의 내역에만 적용
+    if ((r.dir || 'out') !== (dir || 'out')) return false;
+    if (keyOf(r.match) !== keyOf(party)) return false;
+    if (r.min != null && amount < r.min) return false;
+    if (r.max != null && amount > r.max) return false;
+    if (r.from != null && r.to != null) { // 22~2시처럼 자정을 넘는 구간도 허용
+      const inside = r.from <= r.to ? hour >= r.from && hour <= r.to : hour >= r.from || hour <= r.to;
+      if (!inside) return false;
+    }
+    return true;
+  }
+  const ruleWeight = r => (r.min != null || r.max != null ? 1 : 0) + (r.from != null ? 1 : 0);
+
+  function classify(party, amount, hour, rules, dir, at) {
+    const hit = rules.filter(r => ruleFits(r, party, amount, hour, dir, at));
+    if (hit.length) {
+      const top = Math.max(...hit.map(ruleWeight)), best = hit.filter(r => ruleWeight(r) === top);
+      const last = best[best.length - 1];
+      if (new Set(best.map(r => r.category + '|' + (r.name || '') + '|' + !!r.hide)).size > 1) return { category: '', reason: '규칙이 겹쳐요', guess: last.category };
+      return { category: last.category, name: last.name || '', by: '내 규칙', hide: !!last.hide, why: last.why || '', parts: last.split || null, rule: true };
+    }
+    if (dir === 'in') return { category: '' };
+    if (!party) return { category: '', reason: '사용처가 알림에 없어요' };
+    const kw = KEYWORDS.find(([, re]) => re.test(party)); // '쿠팡_KICC'처럼 가게와 대행사가 같이 오면 가게로 판단
+    if (!kw && PG.test(party)) return { category: '', reason: '결제대행사 이름만 보여요' };
+    return kw ? { category: kw[0], by: '이름으로 추정' } : { category: '', reason: '처음 보는 곳이에요' };
+  }
+
+  /** 받은 돈이 어느 결제의 정산인지 후보를 고름. 확정은 하지 않음 */
+  function settleCandidates(income, entries) {
+    const t = +new Date(income.at);
+    return entries.filter(e => e.dir === 'out' && !e.hidden && e.share >= income.amount && t > +new Date(e.at) && t - new Date(e.at) <= 14 * DAY && !e.person)
+      .map(e => {
+        const days = (t - new Date(e.at)) / DAY;
+        let fit = 0, note = '';
+        for (let k = 2; k <= 10; k++) {
+          const one = e.amount / k;
+          for (let j = 1; j < k; j++) { // j명 몫을 받은 경우. 10원·100원 단위 반올림 허용
+            if (Math.abs(income.amount - one * j) <= Math.max(10, one * j * 0.01)) { const s = 1 / (1 + (k - 2) * 0.12 + (j - 1) * 0.1); if (s > fit) { fit = s; note = `${k}명 중 ${j}명 몫`; } }
+          }
+        }
+        const group = /식비|카페|문화|교통/.test(e.category) ? 0.25 : 0;
+        return { id: e.id, score: fit + group + Math.max(0, 0.6 - days * 0.1), note };
+      }).filter(c => c.score >= 0.5).sort((a, b) => b.score - a.score).slice(0, 4);
+  }
+
+  // ───────── 뱅크샐러드 파일 ─────────
+  const NET = '송금·정산'; // 사람끼리 주고받은 돈. 보낸 돈은 더하고 받은 돈은 빼서 실제로 쓴 만큼만 남김
+  const BS_CAT = { 식비: '식비', '술/유흥': '식비', '카페/간식': '카페·간식', 교통: '교통', 자동차: '교통', 온라인쇼핑: '쇼핑', '패션/쇼핑': '쇼핑', '문화/여가': '문화·여가', '여행/숙박': '문화·여가', '의료/건강': '건강', '교육/학습': '교육', '경조/선물': '경조사·선물', 생활: '생활·세탁', '주거/통신': '생활·세탁', '뷰티/미용': '생활·세탁' };
+  const BS_SUB = { 편의점: '편의점·마트', 마트: '편의점·마트', 생필품: '편의점·마트', '가구/가전': '쇼핑', 화장품: '쇼핑', 서비스구독: '구독·통신', 앱스토어: '구독·통신', 휴대폰: '구독·통신', 인터넷: '구독·통신', 항공권: '교통' };
+  const BS_WEAK = /^(금융|미분류|자동차|이체|현금)$|결제\/충전|생활서비스|항공권/; // 뱅크샐러드 분류보다 가게 이름이 더 믿을 만한 곳
+
+  /** 같은 거래면 언제 다시 가져와도 같은 id (32자리 16진수) */
+  function idOf(s) {
+    return [0x811c9dc5, 0x1b873593, 0xcc9e2d51, 0x9e3779b9].map(h => {
+      for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+      h = Math.imul(h ^ (h >>> 16), 0x85ebca6b); h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+      return ((h ^ (h >>> 16)) >>> 0).toString(16).padStart(8, '0');
+    }).join('');
+  }
+
+  /** '가계부 내역' 시트의 줄들 → 저장할 기록. 엑셀 날짜(한국 시간)를 실제 시각으로 바꿈 */
+  function fromBanksalad(rows) {
+    const h = rows.findIndex(r => r && ['날짜', '시간', '타입', '내용', '금액', '결제수단'].every(k => r.includes(k)));
+    if (h < 0) throw new Error('뱅크샐러드 가계부 내역이 아니에요.');
+    const at = k => rows[h].indexOf(k), I = { d: at('날짜'), h: at('시간'), t: at('타입'), c: at('대분류'), s: at('소분류'), n: at('내용'), a: at('금액'), u: at('화폐'), p: at('결제수단') };
+    const seen = {}, out = []; let bad = 0;
+    rows.slice(h + 1).forEach(r => {
+      if (!r || r[I.d] == null) return;
+      const a = +r[I.a], day = +r[I.d], cur = r[I.u] || 'KRW';
+      if (!(day > 0) || !isFinite(a) || cur !== 'KRW') { bad++; return; }
+      if (!a) return;
+      const x = { at: new Date((Math.round((day + (+r[I.h] || 0)) * 86400) - 25569 * 86400 - 9 * 3600) * 1000).toISOString(), t: norm(r[I.t]), c: norm(r[I.c]), s: norm(r[I.s]), n: norm(r[I.n]), a, p: norm(r[I.p]) };
+      const k = [x.at, x.a, x.p, x.n].join('\u0001'); seen[k] = (seen[k] || 0) + 1; // 같은 초의 같은 결제 두 번도 구분
+      out.push({ id: idOf(k + '\u0001' + seen[k]), ...x });
+    });
+    return { rows: out, bad };
+  }
+
+  /** 가져온 기록 해석. 몇백 건을 하나씩 묻지 않고, 모르는 상대는 묶어서 한 번만 물음 */
+  function buildOld(old, rules, decisions) {
+    const internal = [], used = new Set(), groups = {}, L = old.map(r => ({ ...r, T: +new Date(r.at), amt: Math.abs(r.a), out: r.a < 0 })).sort((a, b) => a.T - b.T);
+    const drop = (r, why) => { used.add(r.id); internal.push({ id: r.id, at: r.at, app: 'bs', dir: r.out ? 'out' : 'in', amount: r.amt, party: r.n, why }); };
+    // 1) 내 계좌 사이를 오간 두 줄
+    L.forEach((r, i) => {
+      for (let j = i + 1; j < L.length && !used.has(r.id) && L[j].T - r.T <= 3 * MIN; j++) {
+        const q = L[j];
+        if (used.has(q.id) || q.a !== -r.a || q.p === r.p || (r.t !== '이체' && q.t !== '이체')) continue;
+        if (r.c !== '내계좌이체' && q.c !== '내계좌이체' && !/예금|적금|저축|청약/.test((r.out ? q : r).p)) continue;
+        drop(r, '내 계좌끼리 이체'); drop(q, '내 계좌끼리 이체');
+      }
+    });
+    // 2) 결제와 그 취소
+    L.filter(r => r.t === '지출' && !r.out).forEach(r => {
+      const p = L.filter(q => !used.has(q.id) && q.t === '지출' && q.out && q.amt === r.amt && q.n === r.n && Math.abs(q.T - r.T) <= 30 * DAY).sort((a, b) => Math.abs(a.T - r.T) - Math.abs(b.T - r.T))[0];
+      if (p) { drop(p, '취소된 결제'); drop(r, '결제 취소'); }
+    });
+    // 3) 같은 사람과 같은 금액이 며칠 안에 오가면 잠깐 빌렸다 갚은 돈
+    const who = r => keyOf(r.n.replace(/^(토스|토뱅|카카오페이)\s+/, '')), human = r => r.t === '이체' && r.c === '이체' && !KAKAO.test(r.n);
+    L.filter(r => human(r) && !r.out).forEach(r => {
+      const q = L.filter(x => !used.has(x.id) && human(x) && x.out && x.amt === r.amt && who(x) === who(r) && Math.abs(x.T - r.T) <= 7 * DAY)[0];
+      if (q && !used.has(r.id)) { drop(q, '빌렸다 갚은 돈'); drop(r, '빌렸다 갚은 돈'); }
+    });
+    const ask = (x, r, reason) => { const k = x.dir + keyOf(r.n), g = groups[k] = groups[k] || { key: k, party: r.n, dir: x.dir, list: [], reason }; g.list.push(x); };
+    const entries = L.filter(r => !used.has(r.id)).map(r => {
+      const k = kst(r.at), d = decisions[r.id] || {}, dir = r.out ? 'out' : 'in';
+      const x = { id: r.id, at: r.at, date: k.date, ym: k.ym, time: k.time, hour: k.hour, dow: k.dow, app: 'bs', pay: r.p, dir, kind: r.t === '이체' ? 'move' : 'pay', amount: r.amt, share: r.amt, party: r.n, name: d.name || r.n, person: false, cur: null, months: 0, src: [r.id], category: '', by: '', status: 'ok', hidden: false, note: d.note || '', settled: [] };
+      const hide = by => { x.hidden = true; x.by = by; return x; }, cat = (c, by) => { x.category = c; x.by = by; if (d.share != null && r.out && d.share >= 0 && d.share <= x.amount) { x.share = d.share; x.split = true; } return x; };
+      if (d.hidden) return hide('제외함');
+      if (d.settles) { x.settles = d.settles; return cat('정산', '정산'); }
+      if (d.income) return cat('수입', '직접 지정');
+      if (d.category) return cat(d.category, '직접 지정');
+      const c = classify(r.n, r.amt, k.hour, rules, dir, r.at);
+      if (c.rule) {
+        if (c.name && !d.name) x.name = c.name;
+        if (c.hide) return hide(c.why || '내 규칙');
+        if (c.parts) x.parts = c.parts;
+        if (!r.out && c.category === NET) x.offset = true;
+        return cat(c.category, '내 규칙');
+      }
+      if (r.c === '내계좌이체') return hide('내 계좌로 이체');
+      if (r.t === '수입') {
+        if (/카드/.test(r.n)) return hide('카드 취소로 돌려받은 돈'); // 카드 쪽에 취소로 이미 있음
+        if (/환불/.test(r.n)) { x.offset = true; return cat('쇼핑', '환불'); }
+        return cat('수입', '뱅크샐러드');
+      }
+      if (r.t === '이체') {
+        if (KAKAO.test(r.n)) return hide('카카오페이로 옮긴 돈'); // 쓴 내역은 카카오페이 쪽에 있음
+        if (CARD_BILL.test(r.n)) return hide('카드대금');
+        if (r.out && c.category) return cat(c.category, c.by);
+        if (!r.out && /^(저축|투자|현금)$/.test(r.c)) return cat('수입', '입금');
+        if (!r.out && r.n === '입금 내역' && r.amt < 1000) return cat('수입', '예금 이자');
+        x.person = true; x.offset = !r.out; cat(NET, '사람끼리 송금');
+        if (!KAKAO.test(r.p)) ask(x, r, r.out ? '보낸 돈이에요. 무엇이었나요?' : '받은 돈이에요. 무엇이었나요?');
+        return x;
+      }
+      if (r.out && (/^\d{10,}$/.test(r.n) || /\d+-\d+회차$/.test(r.n))) return hide('저축·투자'); // 적금·청약 자동이체
+      if (r.n === '송금 내역') { x.person = true; return cat(NET, '사람끼리 송금'); }
+      if (!r.out) x.offset = true; // 짝을 못 찾은 환불은 그 분류에서 뺌
+      if (PG.test(r.n) && /결제\/충전|카드/.test(r.s) && !c.category) { x.vague = true; if (r.out) ask(x, r, '결제대행사 이름만 남아 있어요. 어디였나요?'); return x; }
+      const weak = BS_WEAK.test(r.c) || BS_WEAK.test(r.s);
+      return weak && c.category ? cat(c.category, c.by) : cat(BS_SUB[r.s] || BS_CAT[r.c] || '기타', '뱅크샐러드');
+    });
+    const asks = Object.values(groups).map(g => ({ ...g, n: g.list.length, total: g.list.reduce((s, e) => s + e.amount, 0) })).filter(g => g.total >= 5e4 || g.n >= 10).sort((a, b) => b.total - a.total);
+    asks.forEach(g => g.list.forEach(e => { if (e.kind === 'move') { e.hidden = true; e.by = '확인 전'; e.offset = false; e.category = ''; } }));
+    return { entries, internal, asks };
+  }
+
+  /** 알림과 파일에 같은 거래가 있으면 한쪽만 남김. 내가 손댄 알림이 우선, 아니면 정보가 많은 파일 쪽 */
+  function overlap(ev, old, decisions) {
+    const gone = new Set(), taken = new Set();
+    if (!old.length) return gone;
+    ev.filter(e => ['pay', 'move', 'cancel', 'charge'].includes(e.kind) && e.type !== 'manual' && e.amount).forEach(e => {
+      const near = old.filter(r => !taken.has(r.id) && Math.abs(r.a) === e.amount && (r.a < 0) === (e.dir === 'out') && Math.abs(new Date(r.at) - e.t) <= 5 * MIN)
+        .sort((a, b) => ((b.t === '이체') - (a.t === '이체')) * (e.kind === 'move' ? 1 : -1) || Math.abs(new Date(a.at) - e.t) - Math.abs(new Date(b.at) - e.t));
+      if (!near.length) return;
+      if (decisions[e.id]) { const a = near[0], b = near.find(r => (r.t === '이체') !== (a.t === '이체')); [a, b].forEach(r => { if (r) { gone.add(r.id); taken.add(r.id); } }); }
+      else { gone.add(e.id); taken.add(near[0].id); }
+    });
+    return gone;
+  }
+
+  /** 알림 원문이나 가져온 줄에 이 글자들 중 하나가 있는지 (공백 무시) */
+  const mentions = (r, words) => { const t = keyOf([r.title, r.subtitle, r.body, r.n].filter(Boolean).join(' ')); return words.some(w => keyOf(w).length >= 2 && t.includes(keyOf(w))); };
+
+  /** 알림(+ 가져온 과거 내역) 전체 → 가계부. sec: 증권 계좌 입출금(assets.js의 flows). 내 은행과 오간 돈을 알아보는 데만 씀.
+   *  saving: 내 적금·청약으로 가는 이체에 찍히는 글자들. 알림에 이 글자가 있으면 지출이 아니라 저축 */
+  function build(raws, rules, decisions, old, sec, saving) {
+    rules = rules || []; decisions = decisions || {}; old = old || [];
+    const ev = raws.map(parse).sort((a, b) => new Date(a.at) - new Date(b.at) || (a.id < b.id ? -1 : 1));
+    ev.forEach(e => { e.t = +new Date(e.at); e.src = [e.id]; const d = decisions[e.id]; if (d && d.amount > 0) { e.amount = d.amount; if (e.kind === 'unread') { e.kind = 'pay'; } } });
+    if (saving && saving.length) { const byRaw = {}; raws.forEach(r => { byRaw[r.id] = r; }); ev.forEach(e => { e.saving = e.type === 'bank' && e.dir === 'out' && mentions(byRaw[e.id], saving); }); }
+    const skipped = ev.filter(e => e.kind === 'skip'), unread = ev.filter(e => e.kind === 'unread' && !(decisions[e.id] || {}).hidden);
+    const gone = overlap(ev, old.filter(r => r.s !== '증권'), decisions);
+    // 비상금(CMA)에서 내 은행으로 옮긴 돈인데 은행 알림이 늦게 온 경우
+    old.filter(r => r.s === '증권').forEach(r => { const e = ev.find(x => x.type === 'bank' && x.dir === 'in' && x.amount === -r.a && Math.abs(x.t - new Date(r.at)) <= 10 * MIN); if (e) gone.add(r.id); });
+    const past = buildOld(old.filter(r => !gone.has(r.id)), rules, decisions);
+    let live = ev.filter(e => !['skip', 'unread'].includes(e.kind) && !gone.has(e.id));
+    const used = new Set(), internal = past.internal;
+    const drop = (e, why) => { used.add(e.id); internal.push({ ...e, why }); };
+    const nearest = (e, pool, ok, win) => pool.filter(x => x !== e && !used.has(x.id) && Math.abs(x.t - e.t) <= win && ok(x)).sort((a, b) => Math.abs(a.t - e.t) - Math.abs(b.t - e.t))[0];
+
+    // 1) 카드 승인 + 계좌 출금 = 한 건. 정보가 많은 승인 쪽을 남김
+    live.filter(e => e.kind === 'pay' && e.type !== 'wallet' && e.type !== 'manual' && e.amount).forEach(p => {
+      const w = nearest(p, live, x => x.kind === 'move' && x.dir === 'out' && x.type === 'bank' && x.amount === p.amount && x.party !== '카카오페이', 5 * MIN);
+      if (w) { p.src.push(w.id); if (!p.party) p.party = w.party; drop(w, '카드 승인과 같은 거래'); }
+    });
+
+    // 2) 내 은행끼리 옮긴 돈
+    live.filter(e => e.kind === 'move' && e.dir === 'out' && e.type === 'bank' && !used.has(e.id) && e.party !== '카카오페이').forEach(o => {
+      const i = nearest(o, live, x => x.kind === 'move' && x.dir === 'in' && x.type === 'bank' && (x.app !== o.app || (x.acct && o.acct && x.acct !== o.acct)) && x.amount === o.amount && x.party !== '카카오페이', 10 * MIN);
+      if (i) { drop(o, '내 계좌끼리 이체'); drop(i, '내 계좌끼리 이체'); }
+    });
+
+    // 2-1) 내 은행과 내 증권 계좌 사이
+    (sec || []).forEach(f => {
+      const w = nearest({ t: +new Date(f.at) }, live, x => x.kind === 'move' && x.type === 'bank' && x.dir !== f.dir && x.amount === f.amount && x.party !== '카카오페이' && !decisions[x.id], 10 * MIN);
+      if (w) drop(w, '내 증권 계좌와 이체');
+    });
+
+    // 3) 카카오페이: 은행→페이 출금은 실제 사용 내역과 짝지음. 자동충전이 만 원 단위로 되는 경우도 처리
+    let wallet = 0;
+    live.forEach(e => {
+      if (used.has(e.id)) return;
+      if (e.type === 'bank' && e.party === '카카오페이' && e.kind !== 'cancel') {
+        if (e.dir === 'out') {
+          const u = nearest(e, live, x => x.type === 'wallet' && x.dir === 'out' && !x.funded && (x.amount === e.amount || (e.amount % 1e4 === 0 && x.amount < e.amount && e.amount - x.amount < 1e4)), 10 * MIN);
+          if (u) { u.funded = true; u.src.push(e.id); wallet += e.amount; drop(e, '카카오페이로 옮긴 돈'); }
+        } else if (wallet > 0) {
+          const covered = Math.min(wallet, e.amount); wallet -= covered;
+          if (covered === e.amount) drop(e, '카카오페이에서 옮긴 돈'); else e.amount -= covered;
+        }
+      } else if (e.type === 'wallet') {
+        if (e.kind === 'charge') drop(e, '충전');
+        else if (e.dir === 'in') wallet += e.amount;
+        else wallet = Math.max(0, wallet - e.amount);
+      }
+    });
+
+    // 4) 취소는 가장 가까운 앞선 결제를 지움
+    live.filter(e => e.kind === 'cancel' && !used.has(e.id)).forEach(c => {
+      const same = live.filter(x => !used.has(x.id) && x.kind === 'pay' && x.amount === c.amount && x.t <= c.t && c.t - x.t <= 60 * DAY);
+      const p = same.filter(x => keyOf(x.party) === keyOf(c.party)).pop() || (same.length === 1 ? same[0] : null);
+      if (p) { drop(p, '취소된 결제'); drop(c, '결제 취소'); }
+    });
+
+    // 5) 분류
+    let entries = live.filter(e => !used.has(e.id)).map(e => {
+      const k = kst(e.at), d = decisions[e.id] || {};
+      const x = { id: e.id, at: e.at, date: k.date, ym: k.ym, time: k.time, hour: k.hour, dow: k.dow, app: e.app, dir: e.dir, kind: e.kind, amount: e.amount, share: e.amount,
+        party: e.party, name: d.name || e.party || APPS[e.app].name, person: e.person, cur: e.cur, months: e.months, src: e.src, category: '', by: '', status: 'ok', hidden: false, note: d.note || '', settled: [] };
+      if (d.hidden) { x.hidden = true; x.by = '제외함'; return x; }
+      if (!x.amount) { x.status = 'review'; x.ask = 'amount'; x.reason = `${e.cur.code} ${e.cur.amount} 결제예요. 원화 금액을 알려주세요`; return x; }
+      if (e.dir === 'in') {
+        if (d.settles) { x.settles = d.settles; x.by = '정산'; x.category = '정산'; return x; }
+        if (d.income) { x.category = '수입'; x.by = '직접 지정'; return x; }
+        if (e.kind === 'pay') { x.category = '수입'; x.by = '직접 입력'; return x; }
+        if (/급여|월급|장학|연구비|인건비|이자/.test(e.party)) { x.category = '수입'; x.by = '이름으로 추정'; return x; }
+        const c = classify(e.party, e.amount, k.hour, rules, 'in', e.at);
+        if (c.rule) { if (c.name && !d.name) x.name = c.name; if (c.hide) { x.hidden = true; x.by = '내 규칙'; } else { x.category = c.category; x.by = '내 규칙'; x.offset = c.category === NET; } return x; }
+        x.status = 'review'; x.ask = 'income'; x.reason = e.kind === 'cancel' ? '짝이 되는 결제를 못 찾은 취소예요' : '정산받은 돈인가요?'; return x;
+      }
+      const own = classify(e.party, e.amount, k.hour, rules, 'out', e.at);
+      if (own.hide && !d.category) { x.hidden = true; x.by = own.why || '내 규칙'; return x; }
+      if (own.parts && !d.category) x.parts = own.parts;
+      if (e.saving && !d.category) { x.hidden = true; x.by = '저축·투자'; return x; }
+      if (e.type === 'bank' && e.kind === 'move' && !d.category && (CARD_BILL.test(e.party) || INVEST.test(e.party))) {
+        x.hidden = true; x.by = CARD_BILL.test(e.party) ? '카드대금' : '저축·투자'; return x;
+      }
+      if (d.category) { x.category = d.category; x.by = '직접 지정'; }
+      else if (e.manualCat) { x.category = e.manualCat; x.by = '직접 입력'; }
+      else if (e.person && !own.rule) { x.status = 'review'; x.ask = 'send'; x.reason = `${e.party || '누군가'}에게 보낸 돈이에요. 무엇이었나요?`; x.guess = k.hour >= 11 ? '식비' : ''; }
+      else if (e.type === 'bank' && e.party === '카카오페이') { x.status = 'review'; x.ask = 'category'; x.reason = '카카오페이로 나갔지만 어디에 썼는지 몰라요'; x.vague = true; }
+      else {
+        const c = own;
+        x.category = c.category; x.by = c.by || ''; if (c.name && !d.name) x.name = c.name;
+        if (!c.category) { x.status = 'review'; x.ask = 'category'; x.reason = c.reason; x.guess = c.guess || ''; x.vague = !e.party || PG.test(e.party); }
+      }
+      if (d.share != null && d.share >= 0 && d.share <= x.amount) { x.share = d.share; x.split = true; }
+      return x;
+    });
+
+    if (past.entries.length) entries = entries.concat(past.entries).sort((a, b) => new Date(a.at) - new Date(b.at));
+
+    // 한 번에 보낸 돈을 용도별로 나누는 규칙 (예: 52만 원 = 할부 40만 + 기숙사 12만). 남는 금액은 원래 분류로
+    entries = entries.flatMap(e => {
+      if (!e.parts || e.hidden || e.dir !== 'out') return [e];
+      let left = e.amount; const out = [];
+      e.parts.forEach(p => { const a = Math.min(left, +p.amount || 0); if (a > 0) { left -= a; out.push({ ...e, amount: a, share: a, whole: e.amount, category: p.category, name: p.name || e.name, status: 'ok' }); } });
+      if (left > 0) out.push({ ...e, amount: left, share: left, whole: e.amount });
+      return out;
+    });
+
+    // 6) 확정된 정산은 원래 결제의 내 몫에서 뺌
+    const byId = {}; entries.forEach(e => { byId[e.id] = e; });
+    entries.filter(e => e.settles).forEach(i => {
+      const p = byId[i.settles];
+      if (!p) { i.status = 'review'; i.ask = 'income'; i.reason = '연결했던 결제가 사라졌어요'; delete i.settles; i.category = ''; return; }
+      const cut = Math.min(p.share, i.amount); p.share -= cut; p.settled.push({ id: i.id, amount: i.amount, name: i.name });
+      i.over = i.amount - cut;
+    });
+    entries.filter(e => e.ask === 'income').forEach(i => { i.candidates = settleCandidates(i, entries); });
+
+    return { entries, internal, skipped, unread, gaps: findGaps(ev), review: entries.filter(e => e.status === 'review'), asks: past.asks };
+  }
+
+  /** 같은 계좌의 앞뒤 잔액이 안 맞으면 그 사이 알림이 빠진 것 */
+  function findGaps(ev) {
+    const last = {}, gaps = [];
+    ev.filter(e => e.type === 'bank' && e.balance != null && e.amount).forEach(e => {
+      const key = e.app + '|' + e.acct, p = last[key]; // 같은 은행에 계좌가 여럿이어도 섞이지 않게
+      if (p) {
+        const diff = e.balance - (p.balance + (e.dir === 'in' ? e.amount : -e.amount));
+        if (diff) gaps.push({ app: e.app, from: p.at, to: e.at, diff });
+      }
+      last[key] = e;
+    });
+    return gaps;
+  }
+
+  // ───────── 분석 ─────────
+  const spend = entries => entries.filter(e => e.dir === 'out' && !e.hidden && e.share > 0);
+  /** 지출 + 돌려받은 돈(음수). 합계는 이걸로 계산 */
+  const flow = entries => spend(entries).concat(entries.filter(e => e.offset && !e.hidden).map(e => ({ ...e, share: -e.amount })));
+  const sum = a => a.reduce((s, e) => s + e.share, 0);
+  const median = a => { const s = [...a].sort((x, y) => x - y), n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : 0; };
+
+  function month(entries, ym, uptoDay) {
+    const fits = e => e.ym === ym && (!uptoDay || +e.date.slice(8) <= uptoDay), list = spend(entries).filter(fits), all = flow(entries).filter(fits);
+    const days = Array(daysIn(ym)).fill(0), cats = {};
+    all.forEach(e => { days[+e.date.slice(8) - 1] += e.share; const c = e.category || '미분류'; cats[c] = (cats[c] || 0) + e.share; });
+    return { ym, list, total: sum(all), days, cats: Object.entries(cats).map(([name, total]) => ({ name, total })).sort((a, b) => b.total - a.total) };
+  }
+
+  /** 매달 비슷한 금액으로 나가는 곳 (3번 이상) */
+  function recurring(entries, now) {
+    const by = {};
+    spend(entries).filter(e => !e.person && !e.vague).forEach(e => { (by[keyOf(e.name)] = by[keyOf(e.name)] || []).push(e); });
+    return Object.values(by).map(l => {
+      if (l.length < 3) return null;
+      const gaps = l.slice(1).map((e, i) => (new Date(e.at) - new Date(l[i].at)) / DAY), mid = median(l.map(e => e.amount));
+      if (!gaps.every(g => g >= 25 && g <= 36) || !l.every(e => Math.abs(e.amount - mid) <= mid * 0.1)) return null;
+      const last = l[l.length - 1], next = +new Date(last.at) + 30.4 * DAY;
+      if (now - next > 12 * DAY) return null; // 해지한 구독
+      return { name: last.name, category: last.category, amount: last.amount, day: +last.date.slice(8), next: new Date(next).toISOString() };
+    }).filter(Boolean).sort((a, b) => b.amount - a.amount);
+  }
+
+  /** 문장으로 읽는 분석. 숫자는 모두 여기서 직접 계산 */
+  function insights(entries, now) {
+    const t = kst(now), cur = month(entries, t.ym, t.day), prevYm = shiftYm(t.ym, -1), prev = month(entries, prevYm, t.day), out = [];
+    cur.cats.filter(c => c.name !== '미분류' && c.name !== NET).map(c => ({ ...c, diff: c.total - ((prev.cats.find(p => p.name === c.name) || {}).total || 0) }))
+      .filter(c => Math.abs(c.diff) >= 1e4).sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff)).slice(0, 2)
+      .forEach(c => out.push({ kind: c.diff > 0 ? 'up' : 'down', title: `${c.name} ${won(Math.abs(c.diff))} ${c.diff > 0 ? '늘었어요' : '줄었어요'}`, body: `지난달 같은 날까지 ${won(c.total - c.diff)}, 이번 달 ${won(c.total)}` }));
+    const past = spend(entries).filter(e => e.ym < t.ym);
+    cur.list.forEach(e => {
+      const same = past.filter(p => p.category && p.category === e.category).map(p => p.share);
+      const m = median(same);
+      if (same.length >= 5 && e.share >= 3e4 && e.share >= m * 4) out.push({ kind: 'spike', id: e.id, title: `${e.name}, 평소보다 큰 지출`, body: `${won(e.share)}. ${e.category}는 보통 한 번에 ${won(m)} 정도예요` });
+    });
+    const small = {};
+    cur.list.filter(e => e.share <= 1e4 && !e.vague && !e.person).forEach(e => { const k = keyOf(e.name); (small[k] = small[k] || []).push(e); });
+    const freq = Object.values(small).sort((a, b) => b.length - a.length)[0];
+    if (freq && freq.length >= 4) out.push({ kind: 'often', title: `${freq[0].name}에 ${freq.length}번 갔어요`, body: `한 번에 적은 금액이지만 모으면 ${won(sum(freq))}이에요` });
+    return out.slice(0, 5);
+  }
+
+  root.Core = { CATEGORIES, APPS, PG, NET, parse, build, fromBanksalad, flow, classify, month, recurring, insights, spend, sum, median, kst, daysIn, shiftYm, keyOf, won, norm, idOf, mentions };
+})(typeof globalThis !== 'undefined' ? globalThis : this);

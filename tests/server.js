@@ -1,0 +1,49 @@
+/* Code.gs를 가짜 구글 서비스로 실행 */
+const sheets = {}, props = { PIN: '123456' }, cache = {}; let uid = 0;
+class Sheet {
+  constructor() { this.r = []; }
+  getLastRow() { return this.r.length; } getLastColumn() { return Math.max(...this.r.map(x => x.length)); } getMaxRows() { return Math.max(1000, this.r.length); } insertRowsAfter() {} setFrozenRows() {}
+  appendRow(a) { this.r.push(a.slice()); } deleteRow(n) { this.r.splice(n - 1, 1); }
+  getRange(r, c, h, w) { const s = this; h = h || 1; w = w || 1; const o = { setNumberFormat: () => o, setFontWeight: () => o,
+    setValues(v) { v.forEach((row, i) => { s.r[r - 1 + i] = s.r[r - 1 + i] || []; row.forEach((x, j) => { s.r[r - 1 + i][c - 1 + j] = x; }); }); return o; }, setValue(v) { s.r[r - 1][c - 1] = v; return o; },
+    clearContent() { s.r.splice(r - 1, h); return o; }, getValues() { return Array.from({ length: h }, (_, i) => Array.from({ length: w }, (_, j) => s.r[r - 1 + i][c - 1 + j])); } }; return o; }
+}
+var console = { log() {} };
+var SpreadsheetApp = { getActive: () => ({ getSheetByName: n => sheets[n] || null, insertSheet: n => (sheets[n] = new Sheet()) }) };
+var PropertiesService = { getScriptProperties: () => ({ getProperty: k => props[k] || null, setProperty: (k, v) => { props[k] = v; } }) };
+var CacheService = { getScriptCache: () => ({ get: k => cache[k] || null, put: (k, v) => { cache[k] = v; }, remove: k => { delete cache[k]; } }) };
+var LockService = { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) };
+var ContentService = { MimeType: { JSON: 1 }, createTextOutput: t => ({ t, setMimeType() { return this; } }) };
+var Utilities = { getUuid: () => (++uid).toString(16).padStart(32, '0'), formatDate: d => d.toISOString(), DigestAlgorithm: {}, Charset: {},
+  computeDigest: (a, s) => { let h = 7; return Array.from({ length: 32 }, (_, i) => { for (const c of s) h = (h * 31 + c.charCodeAt(0) + i) | 0; return (h & 255) - 128; }); } };
+load('apps-script/Code.gs'); load('apps-script/Assets.gs');
+var Sheets = { Spreadsheets: { Values: { batchGet: (id) => { if (id !== 'S1') throw new Error('시트를 찾을 수 없음'); return { valueRanges: [{ values: [[46300, 'CMA', '출금', '', '', 0, 0, 'KRW', 1, 5000, 0, 0, '문자자동 10:00 잔액=1000'], ['2026-10-05', 'ISA', '입금']] }, { values: [['AAA', '가', 'KRW', '']] }, { values: [['2026-10-05', 'AAA', 1, 2, 3, 4], ['2026-10-05', 'IDX_SPX', 1, 2, 3, 4]] }] }; } } } };
+let pass = 0, fail = 0; const ok = (n, v) => { if (v) pass++; else { fail++; print('✗ ' + n); } };
+const post = o => JSON.parse(doPost({ postData: { contents: JSON.stringify(o) } }).t);
+setup(); const token = props.NOTI_TOKEN, n = { action: 'notify', token, app: 'hana', title: '결제 1,500원', body: '코인엠', at: '2026-12-01T20:00:00+09:00' };
+ok('틀린 토큰 거부', !post({ ...n, token: 'x' }).ok); ok('토큰 없음 거부', !post({ ...n, token: undefined }).ok);
+ok('저장', post(n).ok); ok('재전송은 한 건', post(n).result === '이미 받은 알림'); ok('시각이 다르면 별개', post({ ...n, at: '2026-12-01T20:01:00+09:00' }).result === '저장했습니다');
+ok('은행 자동 구분용 auto 허용', post({ ...n, app: 'auto', at: '2026-12-01T19:00:00+09:00' }).ok); ok('모르는 앱 거부', !post({ ...n, app: 'zzz' }).ok); ok('인증번호 저장 안 함', /저장하지/.test(post({ ...n, title: '인증번호 123456' }).result));
+ok('시각이 없으면 표시', post({ ...n, at: '', title: '=HYPERLINK("x")' }).ok);
+ok('수식 방지', sheets['알림'].r.every(r => !/^[=+]/.test(r[3]) && !/^[=+]/.test(r[4])));
+ok('PIN 없이 못 읽음', !post({ action: 'get' }).ok); const g = post({ action: 'get', pin: '123456' }); ok('읽기', g.ok && g.data.raws.length === 4 && g.data.raws.some(r => r.timeGuessed));
+const id = g.data.raws[0].id; let s = post({ action: 'save', pin: '123456', items: [{ type: 'decide', id, value: { category: '생활·세탁' } }, { type: 'rule', id: '', value: { match: '코인엠', category: '생활·세탁' } }] });
+ok('결정과 규칙 저장', s.data.decisions[id].category === '생활·세탁' && s.data.rules.length === 1 && s.data.rules[0].id);
+s = post({ action: 'save', pin: '123456', items: [{ type: 'decide', id, value: null }, { type: 'rule', id: s.data.rules[0].id, value: null }] }); ok('취소', !s.data.decisions[id] && !s.data.rules.length);
+s = post({ action: 'save', pin: '123456', items: [{ type: 'manual', value: { amount: 5000, party: '현금 붕어빵', category: '식비', at: '2026-12-02T03:00:00Z' } }] }); ok('직접 입력', s.data.raws.some(r => r.app === 'manual' && r.entry.amount === 5000));
+const row = i => ({ id: i.toString(16).padStart(32, '0'), at: '2026-01-02T03:00:00Z', t: '지출', c: '식비', s: '', n: '=1+1', a: -1000 - i, p: '카드' }), rows = Array.from({ length: 1500 }, (_, i) => row(i));
+ok('가져오기는 PIN 필요', !post({ action: 'import', rows }).ok);
+s = post({ action: 'import', pin: '123456', rows }); ok('한꺼번에 가져오기', s.added === 1500 && s.data.old.length === 1500);
+s = post({ action: 'import', pin: '123456', rows: [...rows, row(9999)] }); ok('다시 가져오면 새것만', s.added === 1 && s.data.old.length === 1501);
+ok('가져온 내용도 수식 방지', sheets['과거내역'].r.every(r => !/^[=+]/.test(r[2])));
+ok('잘못된 줄이 있으면 통째로 거부', !post({ action: 'import', pin: '123456', rows: [row(7777), { id: 'x' }] }).ok && post({ action: 'get', pin: '123456' }).data.old.length === 1501);
+s = post({ action: 'importClear', pin: '123456' }); ok('가져온 것만 지우기', s.data.old.length === 0 && s.data.raws.length > 0);
+ok('증권 시트를 안 정하면 비어 있음', post({ action: 'assets', pin: '123456' }).data === null);
+props.ASSET_SHEET = 'S1'; const as = post({ action: 'assets', pin: '123456' }).data; ok('증권 시트 읽기', as.trades[0][0] === '2026-10-05' && as.trades.length === 2 && as.prices.length === 1 && as.prices[0][2] === 4);
+ok('증권 시트도 PIN 필요', !post({ action: 'assets' }).ok);
+props.ASSET_SHEET = 'X'; ok('증권 시트가 사라져도 가계부는 열림', !post({ action: 'assets', pin: '123456' }).ok && post({ action: 'get', pin: '123456' }).ok);
+s = post({ action: 'save', pin: '123456', items: [{ type: 'asset', id: '', value: { name: '청약', group: 'save', amount: 100000 } }] }); ok('직접 적은 자산', s.data.assets.length === 1 && s.data.assets[0].amount === 100000 && s.data.assets[0].id);
+ok('자산 값 확인', !post({ action: 'save', pin: '123456', items: [{ type: 'asset', id: '', value: { name: '', amount: 1 } }] }).ok);
+s = post({ action: 'save', pin: '123456', items: [{ type: 'asset', id: s.data.assets[0].id, value: null }] }); ok('자산 지우기', s.data.assets.length === 0);
+for (let i = 0; i < 5; i++) post({ action: 'get', pin: 'x' }); ok('5번 틀리면 잠금', /잠겼/.test(post({ action: 'get', pin: '123456' }).error));
+print(`서버: ${pass}개 통과, ${fail}개 실패`); if (fail) throw new Error('테스트 실패');
