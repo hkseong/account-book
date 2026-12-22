@@ -139,7 +139,7 @@ window.Views = S => {
     return `<p class="lead">${dot(l[0].d)}보다 <b>${won(Math.abs(d))} ${d >= 0 ? '늘었어요' : '줄었어요'}</b>${moved ? `<small>${moved > 0 ? '새로 넣은' : '뺀'} 돈 ${won(Math.abs(moved))}을 빼면 ${won(Math.abs(d - moved))} ${d >= moved ? '벌었어요' : '잃었어요'}</small>` : ''}</p>
       ${line({ n, a: l.map(x => x.v), b: put ? l.map(x => x.put) : [], names: ['평가액', '넣은 돈'], ends: [dot(l[0].d), dot(l[n - 1].d)], label: `${dot(l[0].d)} ${won(l[0].v)}에서 ${won(l[n - 1].v)}`, tip: i => `<b>${dot(l[i].d)}</b>${won(l[i].v)}${put ? `<br>넣은 돈 ${won(l[i].put)}` : ''}` })}`;
   }
-  const plus = () => S.worth.groups.filter(g => g.total > 0), share = (v, all) => (v / all * 100).toFixed(v / all < .1 ? 1 : 0) + '%';
+  const plus = () => S.worth.groups.filter(g => g.total > 0), share = (v, all) => (v / all < .01 ? '1% 미만' : Math.round(v / all * 100) + '%');
   const assets = {
     hero() {
       const w = S.worth, gain = w.invest - w.put;
