@@ -16,7 +16,8 @@ var LockService = { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) }
 var ContentService = { MimeType: { JSON: 1 }, createTextOutput: t => ({ t, setMimeType() { return this; } }) };
 var Utilities = { getUuid: () => (++uid).toString(16).padStart(32, '0'), formatDate: d => d.toISOString(), DigestAlgorithm: {}, Charset: {},
   computeDigest: (a, s) => { let h = 7; return Array.from({ length: 32 }, (_, i) => { for (const c of s) h = (h * 31 + c.charCodeAt(0) + i) | 0; return (h & 255) - 128; }); } };
-load('apps-script/Code.gs'); load('apps-script/Assets.gs');
+load('core.js'); load('apps-script/Code.gs'); load('apps-script/Assets.gs'); load('apps-script/Push.gs');
+var sent = [], pushCode = 201, UrlFetchApp = { fetch: (u, o) => { sent.push([u, o]); return { getResponseCode: () => pushCode }; } }; Utilities.sleep = () => {};
 var Sheets = { Spreadsheets: { Values: { batchGet: (id) => { if (id !== 'S1') throw new Error('시트를 찾을 수 없음'); return { valueRanges: [{ values: [[46300, 'CMA', '출금', '', '', 0, 0, 'KRW', 1, 5000, 0, 0, '문자자동 10:00 잔액=1000'], ['2026-10-05', 'ISA', '입금']] }, { values: [['AAA', '가', 'KRW', '']] }, { values: [['2026-10-05', 'AAA', 1, 2, 3, 4], ['2026-10-05', 'IDX_SPX', 1, 2, 3, 4]] }] }; } } } };
 let pass = 0, fail = 0; const ok = (n, v) => { if (v) pass++; else { fail++; print('✗ ' + n); } };
 const post = o => JSON.parse(doPost({ postData: { contents: JSON.stringify(o) } }).t);
@@ -27,8 +28,8 @@ ok('은행 자동 구분용 auto 허용', post({ ...n, app: 'auto', at: '2026-12
 ok('시각이 없으면 표시', post({ ...n, at: '', title: '=HYPERLINK("x")' }).ok);
 ok('수식 방지', sheets['알림'].r.every(r => !/^[=+]/.test(r[3]) && !/^[=+]/.test(r[4])));
 ok('PIN 없이 못 읽음', !post({ action: 'get' }).ok); const g = post({ action: 'get', pin: '123456' }); ok('읽기', g.ok && g.data.raws.length === 4 && g.data.raws.some(r => r.timeGuessed));
-const id = g.data.raws[0].id; let s = post({ action: 'save', pin: '123456', items: [{ type: 'decide', id, value: { category: '생활·세탁' } }, { type: 'rule', id: '', value: { match: '코인엠', category: '생활·세탁' } }] });
-ok('결정과 규칙 저장', s.data.decisions[id].category === '생활·세탁' && s.data.rules.length === 1 && s.data.rules[0].id);
+const id = g.data.raws[0].id; let s = post({ action: 'save', pin: '123456', items: [{ type: 'decide', id, value: { category: '생활비' } }, { type: 'rule', id: '', value: { match: '코인엠', category: '생활비' } }] });
+ok('결정과 규칙 저장', s.data.decisions[id].category === '생활비' && s.data.rules.length === 1 && s.data.rules[0].id);
 s = post({ action: 'save', pin: '123456', items: [{ type: 'decide', id, value: null }, { type: 'rule', id: s.data.rules[0].id, value: null }] }); ok('취소', !s.data.decisions[id] && !s.data.rules.length);
 s = post({ action: 'save', pin: '123456', items: [{ type: 'manual', value: { amount: 5000, party: '현금 붕어빵', category: '식비', at: '2026-12-02T03:00:00Z' } }] }); ok('직접 입력', s.data.raws.some(r => r.app === 'manual' && r.entry.amount === 5000));
 const row = i => ({ id: i.toString(16).padStart(32, '0'), at: '2026-01-02T03:00:00Z', t: '지출', c: '식비', s: '', n: '=1+1', a: -1000 - i, p: '카드' }), rows = Array.from({ length: 1500 }, (_, i) => row(i));
@@ -45,5 +46,27 @@ props.ASSET_SHEET = 'X'; ok('증권 시트가 사라져도 가계부는 열림',
 s = post({ action: 'save', pin: '123456', items: [{ type: 'asset', id: '', value: { name: '청약', group: 'save', amount: 100000 } }] }); ok('직접 적은 자산', s.data.assets.length === 1 && s.data.assets[0].amount === 100000 && s.data.assets[0].id);
 ok('자산 값 확인', !post({ action: 'save', pin: '123456', items: [{ type: 'asset', id: '', value: { name: '', amount: 1 } }] }).ok);
 s = post({ action: 'save', pin: '123456', items: [{ type: 'asset', id: s.data.assets[0].id, value: null }] }); ok('자산 지우기', s.data.assets.length === 0);
+// 푸시
+const hex = b => b.map(x => x.toString(16).padStart(2, '0')).join('');
+ok('SHA-256', hex(WebPush.sha(WebPush.utf8('abc'))) === 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+{ // RFC 8291 부록 A의 예시와 한 글자도 다르지 않아야 함
+  const q = [WebPush.unb64('DGv6ra1nlYgDCS1FRnbzlw'), WebPush.unb64('yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw')]; q[1][31]--; // scalar()가 1을 더하므로
+  const c = WebPush.b64(WebPush.encrypt('When I grow up, I want to be a watermelon', 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4', 'BTBZMqHH6r4Tts7J_aSIgg', () => q.shift()));
+  ok('표준 예시대로 암호화', c === 'DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN');
+}
+const sub = { endpoint: 'https://web.push.apple.com/abc', keys: { p256dh: 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4', auth: 'BTBZMqHH6r4Tts7J_aSIgg' } }, pay = (at, t, b) => post({ ...n, at, title: t, body: b });
+ok('푸시는 PIN 필요', !post({ action: 'pushOn', sub }).ok && !post({ action: 'pushKey' }).ok); const key = post({ action: 'pushKey', pin: '123456' }).key; ok('공개키는 켤 때마다 같음', key.length === 87 && key === post({ action: 'pushKey', pin: '123456' }).key);
+pay('2026-12-03T09:00:00+09:00', '체크카드 결제 8,500원', '김밥천국'); ok('켠 기기가 없으면 안 보냄', !sent.length);
+ok('아무 주소로나 보내지 않음', !post({ action: 'pushOn', pin: '123456', sub: { ...sub, endpoint: 'https://evil.example/push.apple.com/' } }).ok && !sent.length);
+pushCode = 403; ok('시험 발송이 실패하면 저장 안 함', !post({ action: 'pushOn', pin: '123456', sub }).ok && !props.PUSH_SUBS); pushCode = 201;
+ok('켜기', post({ action: 'pushOn', pin: '123456', sub }).ok && post({ action: 'pushOn', pin: '123456', sub }).ok && JSON.parse(props.PUSH_SUBS).length === 1);
+sent = []; const said = []; const enc = WebPush.encrypt; WebPush.encrypt = (t, ...a) => { said.push(JSON.parse(t)); return enc(t, ...a); };
+const r1 = pay('2026-12-03T12:00:00+09:00', '체크카드 결제 8,500원', '김밥천국'); pay('2026-12-03T12:00:00+09:00', '체크카드 결제 8,500원', '김밥천국'); pay('2026-12-03T13:00:00+09:00', '체크카드 결제 18,900원', '쿠팡');
+ok('결제마다 한 번, 재전송은 조용히', said.length === 2); ok('분류를 알려줌', said[0].notification.title === '8,500원 · 식비' && said[0].notification.body === '김밥천국');
+ok('애매하면 고르라고 함', said[1].notification.title === '18,900원 · 쿠팡' && /눌러서/.test(said[1].notification.body) && /\?ask=[0-9a-f]{32}$/.test(said[1].notification.navigate));
+ok('단축어에는 내용을 돌려주지 않음', JSON.stringify(r1) === '{"ok":true,"result":"저장했습니다"}');
+ok('보내는 형식', sent[0][1].headers['Content-Encoding'] === 'aes128gcm' && /^vapid t=.+\..+\..+, k=/.test(sent[0][1].headers.Authorization) && sent[0][1].payload.every(b => b >= -128 && b < 128));
+UrlFetchApp.fetch = () => { throw new Error('x'); }; ok('푸시가 실패해도 저장은 됨', pay('2026-12-03T14:00:00+09:00', '체크카드 결제 1,000원', '김밥천국').ok); UrlFetchApp.fetch = () => ({ getResponseCode: () => 410 });
+pay('2026-12-03T15:00:00+09:00', '체크카드 결제 1,000원', '김밥천국'); ok('앱을 지운 기기는 빼기', props.PUSH_SUBS === '[]');
 for (let i = 0; i < 5; i++) post({ action: 'get', pin: 'x' }); ok('5번 틀리면 잠금', /잠겼/.test(post({ action: 'get', pin: '123456' }).error));
 print(`서버: ${pass}개 통과, ${fail}개 실패`); if (fail) throw new Error('테스트 실패');

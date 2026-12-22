@@ -1,4 +1,4 @@
-(function () {
+(async function () {
   'use strict';
   const $ = id => document.getElementById(id), C = Core, won = C.won;
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -10,15 +10,16 @@
   const chev = '<svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>';
 
   let api = store.get('abApi') || '', pin = store.get('abPin') || '', demo = !api;
-  let data = { raws: [], rules: [], decisions: {} }, book, state = { tab: 'home', ym: today().ym, q: '', cat: '', day: '', line: 'invest', span: 90 }, busy = false;
+  let data = { raws: [], rules: [], decisions: {} }, book, state = { tab: 'home', ym: today().ym, q: '', cat: '', day: '', line: 'invest', span: 90, nofix: store.get('abNofix') || '' }, busy = false;
   let sec = null, secErr = '', worth; // 증권 시트. 못 불러와도 가계부는 그대로 동작
   const OK_URL = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/;
 
   // ───────── 데이터 ─────────
-  async function call(items, extra) {
-    const r = await fetch(api, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: items ? 'save' : 'get', pin, items, ...extra }) });
-    const j = await r.json(); if (!j.ok) throw new Error(j.error || '서버 오류'); return j.data;
+  async function post(body) {
+    const r = await fetch(api, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ pin, ...body }) });
+    const j = await r.json(); if (!j.ok) throw new Error(j.error || '서버 오류'); return j;
   }
+  const call = async (items, extra) => (await post({ action: items ? 'save' : 'get', items, ...extra })).data;
   function applyDemo(items) {
     items.forEach(it => {
       if (it.type === 'decide') { if (it.value) data.decisions[it.id] = it.value; else delete data.decisions[it.id]; }
@@ -59,10 +60,13 @@
     $('banner').innerHTML = '<span>지금 보이는 건 <b>지어낸 예시</b>예요. 바꿔도 저장되지 않아요.</span><button type="button" class="link" data-act="settings">내 알림 연결</button>';
   }
   function item(e) {
-    const sub = [e.time, e.status === 'review' ? '' : e.category || e.by, e.pay || C.APPS[e.app].name].filter(Boolean).join(' · ');
+    const sub = [e.time, e.status === 'review' ? '' : e.category || e.by, e.fixed ? '고정비' : '', e.pay || C.APPS[e.app].name].filter(Boolean).join(' · ');
     const extra = e.share !== e.amount && e.dir === 'out' ? `<small>전체 ${won(e.amount)}</small>` : '';
     return `<button type="button" class="it ${e.hidden ? 'off' : ''}" data-entry="${e.id}"><span class="ic">${e.hidden ? '↔️' : icon(e.category)}</span><span class="tx"><b>${esc(e.name)}</b><small>${e.status === 'review' ? '<span class="flag">확인 필요</span> · ' : ''}${esc(e.hidden ? `지출 아님 · ${e.by}` : sub)}</small></span><span class="am ${e.dir === 'in' ? 'in' : ''}">${e.cur && !e.amount ? esc(e.cur.code + ' ' + e.cur.amount) : (e.dir === 'in' ? '+' : '') + won(e.dir === 'in' ? e.amount : e.share)}${extra}</span></button>`;
   }
+  /** 홈과 분석에서 보는 내역. '고정비 빼고'를 고르면 평소 씀씀이만 */
+  const view = () => state.nofix ? book.entries.filter(e => !e.fixed) : book.entries;
+  const fixPick = () => `<div class="chips" style="margin-bottom:14px">${[['', '전체'], ['1', '고정비 빼고']].map(([k, n]) => `<button type="button" class="chip" data-nofix="${k}" aria-pressed="${!!k === !!state.nofix}">${n}</button>`).join('')}</div>`;
   const catBars = (cats, max, limit) => cats.slice(0, limit).map(c => `<button type="button" class="bar" data-cat="${esc(c.name)}"><span class="ic">${icon(c.name)}</span><span class="nm">${esc(c.name)}</span><b>${won(c.total)}</b><span class="track"><i style="width:${Math.max(0, c.total / max * 100)}%"></i></span></button>`).join('');
   const chips = (cur, attr) => `<div class="chips">${C.CATEGORIES.map(c => `<button type="button" class="chip" data-${attr}="${c.name}" aria-pressed="${c.name === cur}">${c.icon} ${c.name}</button>`).join('')}</div>`;
 
@@ -80,13 +84,13 @@
   }
   function home() {
     const t = today(), live = state.ym === t.ym, len = C.daysIn(state.ym), upto = live ? t.day : len, pym = C.shiftYm(state.ym, -1);
-    const cur = C.month(book.entries, state.ym), prevAll = C.month(book.entries, pym), prev = live ? C.month(book.entries, pym, upto) : prevAll;
+    const cur = C.month(view(), state.ym), prevAll = C.month(view(), pym), prev = live ? C.month(view(), pym, upto) : prevAll;
     const diff = cur.total - prev.total, max = Math.max(...cur.days, 1), first = new Date(state.ym + '-01T00:00:00Z').getUTCDay(), n = todo();
     const cmp = !prev.total ? '<span class="sub">비교할 지난달 기록이 아직 없어요</span>' : `지난달 ${live ? '이맘때' : '전체'}보다 <b>${won(Math.abs(diff))} ${diff > 0 ? '더' : '덜'}</b> 썼어요`;
     const recent = book.entries.filter(e => e.ym === state.ym && !e.hidden).slice(-5).reverse();
     return `<div class="grid"><div class="col"><section>
       <div class="monthnav"><button type="button" data-month="-1" aria-label="이전 달"><svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>${+state.ym.slice(0, 4) === +t.ym.slice(0, 4) ? '' : state.ym.slice(0, 4) + '년 '}${+state.ym.slice(5)}월에 쓴 돈<button type="button" data-month="1" aria-label="다음 달" ${live ? 'disabled' : ''}><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button></div>
-      <div class="big">${cur.total.toLocaleString()}<em>원</em></div><div class="cmp">${cmp}</div>${pace(cur, prevAll, upto)}</section>
+      ${fixPick()}<div class="big">${cur.total.toLocaleString()}<em>원</em></div><div class="cmp">${cmp}</div>${pace(cur, prevAll, upto)}</section>
       ${n ? `<section><button type="button" class="ask" data-tab="review"><span class="n">${n}</span><span><b>확인할 내역이 있어요</b><small>어디에 썼는지, 정산인지 알려주세요</small></span>${chev}</button></section>` : ''}
       <section><div class="head"><h2>최근 내역</h2><button type="button" class="link" data-tab="list">전체 보기</button></div>${recent.map(item).join('') || '<p class="sub">이 달에는 기록이 없어요.</p>'}</section></div>
       <div class="col"><section><div class="head"><h2>어디에 썼나</h2></div>${cur.cats.length ? catBars(cur.cats, cur.cats[0].total, 7) : '<p class="sub">아직 지출이 없어요.</p>'}</section>
@@ -135,17 +139,18 @@
 
   // ───────── 분석 ─────────
   function report() {
-    const t = today(), sp = C.flow(book.entries).sort((a, b) => a.at < b.at ? -1 : 1), cur = C.month(book.entries, t.ym), ins = C.insights(book.entries, now()), rec = C.recurring(book.entries, now());
+    const t = today(), sp = C.flow(view()).sort((a, b) => a.at < b.at ? -1 : 1), cur = C.month(view(), t.ym), ins = C.insights(view(), now()), all = C.recurring(book.entries, now()), rec = all.filter(r => !r.fixed), fix = C.fixedCosts(book.entries, now()), next = Object.fromEntries(all.map(r => [r.name, r.next]));
     const wk = (a, b) => C.sum(sp.filter(e => { const d = (Date.parse(t.date) - Date.parse(e.date)) / 864e5; return d >= a && d < b; })), w0 = wk(0, 7), w1 = wk(7, 14);
-    const months = [5, 4, 3, 2, 1, 0].map(i => C.month(book.entries, C.shiftYm(t.ym, -i))).filter((m, i, a) => m.total || a.slice(0, i).some(x => x.total)), mm = Math.max(...months.map(m => m.total), 1);
+    const months = [5, 4, 3, 2, 1, 0].map(i => C.month(view(), C.shiftYm(t.ym, -i))).filter((m, i, a) => m.total || a.slice(0, i).some(x => x.total)), mm = Math.max(...months.map(m => m.total), 1);
     const from = sp.length ? Math.max(Date.parse(sp[0].date), Date.parse(t.date) - 55 * 864e5) : 0, dow = Array(7).fill(0), cnt = Array(7).fill(0);
     if (from) for (let d = from; d <= Date.parse(t.date); d += 864e5) cnt[new Date(d).getUTCDay()]++;
     sp.forEach(e => { if (Date.parse(e.date) >= from) dow[e.dow] += e.share; });
     const avg = dow.map((v, i) => cnt[i] ? v / cnt[i] : 0), dm = Math.max(...avg, 1), top = {}; cur.list.forEach(e => { const o = top[e.name] = top[e.name] || { n: 0, s: 0, c: e.category }; o.n++; o.s += e.share; });
     const col = (v, m, l, on, title) => `<div class="${on ? 'on' : ''}" title="${title}"><span>${short(Math.round(v))}</span><i style="height:${Math.max(0, v / m * 72)}%"></i><span>${l}</span></div>`;
-    return `<div class="grid"><div class="col"><section><div class="sub">최근 7일</div><div class="big">${w0.toLocaleString()}<em>원</em></div><div class="cmp" style="margin-bottom:0">${w1 ? `그 전 7일보다 <b>${won(Math.abs(w0 - w1))} ${w0 > w1 ? '더' : '덜'}</b> 썼어요` : '<span class="sub">비교할 기록이 아직 없어요</span>'}</div></section>
+    return `<div class="grid"><div class="col"><section>${fixPick()}<div class="sub">최근 7일</div><div class="big">${w0.toLocaleString()}<em>원</em></div><div class="cmp" style="margin-bottom:0">${w1 ? `그 전 7일보다 <b>${won(Math.abs(w0 - w1))} ${w0 > w1 ? '더' : '덜'}</b> 썼어요` : '<span class="sub">비교할 기록이 아직 없어요</span>'}</div></section>
       <section><div class="head"><h2>눈에 띄는 점</h2></div>${ins.map(i => `<div class="ins"><b>${esc(i.title)}</b><span class="sub">${esc(i.body)}</span></div>`).join('') || '<p class="sub">기록이 조금 더 쌓이면 보여드릴게요.</p>'}</section>
-      <section><div class="head"><h2>매달 나가는 돈</h2>${rec.length ? `<b>${won(rec.reduce((s, r) => s + r.amount, 0))}</b>` : ''}</div>${rec.map(r => `<div class="it"><span class="ic">${icon(r.category)}</span><span class="tx"><b>${esc(r.name)}</b><small>다음 결제 ${dayName(C.kst(r.next).date)}쯤</small></span><span class="am">${won(r.amount)}</span></div>`).join('') || '<p class="sub">같은 곳에서 석 달 이상 결제되면 여기에 나와요.</p>'}</section></div>
+      <section><div class="head"><h2>고정비</h2>${fix.total ? `<b>한 달 평균 ${won(fix.total / fix.months)}</b>` : ''}</div>${fix.list.map(f => `<div class="it"><span class="ic">${icon(f.category)}</span><span class="tx"><b>${esc(f.name)}</b><small>${next[f.name] ? `다음 ${dot(C.kst(next[f.name]).date)}쯤` : `마지막 ${dot(f.date)}`}</small></span><span class="am">${won(f.last)}${f.n > 1 ? `<small>${f.n}번 ${won(f.total)}</small>` : ''}</span></div>`).join('') || '<p class="sub">기숙사비, 할부, 보험, 구독처럼 정해진 돈이 여기에 모여요.</p>'}</section>
+      ${rec.length ? `<section><div class="head"><h2>매달 비슷하게 나가는 돈</h2>${rec.length ? `<b>${won(rec.reduce((s, r) => s + r.amount, 0))}</b>` : ''}</div>${rec.map(r => `<div class="it"><span class="ic">${icon(r.category)}</span><span class="tx"><b>${esc(r.name)}</b><small>다음 결제 ${dayName(C.kst(r.next).date)}쯤</small></span><span class="am">${won(r.amount)}</span></div>`).join('') || ''}</section>` : ''}</div>
       <div class="col"><section><div class="head"><h2>달마다</h2><small>${+t.ym.slice(5)}월은 ${t.day}일까지</small></div><div class="cols">${months.map(m => col(m.total, mm, +m.ym.slice(5) + '월', m.ym === t.ym, won(m.total))).join('')}</div></section>
       <section><div class="head"><h2>요일별 하루 평균</h2><small>최근 8주</small></div><div class="cols">${[1, 2, 3, 4, 5, 6, 0].map(i => col(avg[i], dm, DOW[i], avg[i] === Math.max(...avg) && avg[i] > 0, won(avg[i]))).join('')}</div></section>
       <section><div class="head"><h2>이번 달 많이 쓴 곳</h2></div>${Object.entries(top).sort((a, b) => b[1].s - a[1].s).slice(0, 5).map(([n, o]) => `<div class="it"><span class="ic">${icon(o.c)}</span><span class="tx"><b>${esc(n)}</b><small>${o.n}번</small></span><span class="am">${won(o.s)}</span></div>`).join('') || '<p class="sub">아직 지출이 없어요.</p>'}</section></div></div>`;
@@ -198,7 +203,38 @@
       <div class="row"><label for="fName">이름</label><input class="field" id="fName" value="${esc(e.name)}"></div><div class="row"><div class="lb">분류</div><div id="fCats">${chips(form.cat, 'fc')}</div></div>
       ${e.amount ? `<div class="row"><label for="fShare">내 몫 <span id="shareNote"></span></label><input class="field" id="fShare" inputmode="numeric" value="${e.share}" ${e.settled.length ? 'disabled' : ''}>${e.settled.length ? e.settled.map(s => `<p class="sub">${esc(s.name)}에게 ${won(s.amount)} 받음 <button type="button" class="link" data-unlink="${s.id}">연결 풀기</button></p>`).join('') : `<div class="chips" style="margin-top:8px">${[1, 2, 3, 4, 5].map(k => `<button type="button" class="chip" data-split="${k}">${k === 1 ? '전부 내 돈' : k + '명'}</button>`).join('')}</div>`}</div>` : ''}
       ${canRule ? `<div class="row"><label class="check"><input type="checkbox" id="fRule" ${form.rule ? 'checked' : ''}>다음부터 ‘${esc(e.party)}’은(는) 이렇게 분류</label><div id="fScope" ${form.rule ? '' : 'hidden'}><div class="chips">${[['near', `${won(e.amount)} 안팎만`], ['all', '금액 상관없이']].map(([k, n]) => `<button type="button" class="chip" data-scope="${k}" aria-pressed="${form.scope === k}">${n}</button>`).join('')}<button type="button" class="chip" data-time aria-pressed="false">${(e.hour + 22) % 24}~${(e.hour + 2) % 24}시만</button></div>${pg ? '<p class="sub">결제대행사 이름이라 다른 가게도 같은 이름으로 올 수 있어요.</p>' : C.mixed(e.party) ? '<p class="sub">켜면 이 조건에 맞는 결제는 더 묻지 않아요. 정기배송처럼 늘 같은 걸 살 때만 켜세요.</p>' : ''}</div></div>` : ''}
+      ${e.amount ? `<div class="row"><label class="check"><input type="checkbox" id="fFix" ${e.fixed ? 'checked' : ''}>고정비로 보기</label></div>` : ''}
       <div class="row"><label for="fNote">메모</label><input class="field" id="fNote" value="${esc(e.note)}"></div><div class="err"></div><button type="button" class="primary" data-act="saveEntry">저장</button>${e.hidden ? '<button type="button" class="second" data-act="undo">처음 상태로 되돌리기</button>' : `<button type="button" class="second" data-hide="${id}">지출에서 제외</button>`}${orig ? `<div class="lb sub">받은 알림</div><div class="raw">${esc(orig)}</div>` : ''}`);
+  }
+  /** 푸시를 눌러서 열었을 때: 분류만 바로 고르는 화면 */
+  function quick(id) {
+    const e = find(id);
+    if (!e) return go('review');
+    if (e.hidden || e.whole || e.dir === 'in' || !e.amount) return edit(id);
+    const ok = e.status !== 'review', cats = [...C.CATEGORIES].sort((a, b) => (b.name === e.guess) - (a.name === e.guess));
+    open(`${head(won(e.amount))}<p class="why">${esc(e.name)} · ${dayName(e.date)} ${e.time}${ok ? '' : ' · ' + esc(e.reason)}</p><div class="row"><div class="lb">${ok ? '분류가 다르면 바꿔주세요' : '무엇에 썼나요?'}</div><div class="chips">${cats.map(c => `<button type="button" class="chip" data-quick="${c.name}" data-id="${id}" aria-pressed="${ok && c.name === e.category}">${c.icon} ${c.name}</button>`).join('')}</div></div><div class="err"></div><button type="button" class="second" data-hide="${id}">지출 아님</button><button type="button" class="second" data-entry="${id}">자세히 적기 (내 몫, 메모)</button>`);
+  }
+  function quickSave(id, category) {
+    const e = find(id), items = [dec(id, { category, hidden: false })], learn = e.status === 'review' && C.learnable(e);
+    if (learn) items.push({ type: 'rule', id: '', value: { match: e.party, category } });
+    save(items, learn ? `${category}로 저장했어요. 다음부터는 자동으로 분류해요` : `${category}로 저장했어요`);
+  }
+  // 푸시 켜기. 아이폰은 홈 화면에 추가한 앱에서만 되고, 권한은 버튼을 눌렀을 때만 물을 수 있음
+  const canPush = () => 'pushManager' in window && 'Notification' in window;
+  async function pushOn() {
+    const err = $('sheet').querySelector('.err');
+    try {
+      if (await Notification.requestPermission() !== 'granted') throw new Error('알림이 꺼져 있어요. 아이폰 설정 → 알림 → Account Book에서 켜주세요.');
+      err.textContent = '연결하고 있어요…';
+      const key = (await post({ action: 'pushKey' })).key, bin = atob(key.replace(/-/g, '+').replace(/_/g, '/')), bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+      const old = await window.pushManager.getSubscription(); if (old) await old.unsubscribe();
+      const sub = await window.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes });
+      await post({ action: 'pushOn', sub: sub.toJSON() }); store.set('abPush', '1'); settings(); toast('알림을 켰어요');
+    } catch (e) { err.textContent = e.message; }
+  }
+  async function pushOff() {
+    const err = $('sheet').querySelector('.err');
+    try { const s = await window.pushManager.getSubscription(); if (s) { await post({ action: 'pushOff', sub: s.toJSON() }); await s.unsubscribe(); } store.set('abPush', null); settings(); toast('알림을 껐어요'); } catch (e) { err.textContent = e.message; }
   }
   /** 알림이 오지 않는 자산(청약, 적금 등)은 잔액을 직접 적음 */
   function ownAsset(id) {
@@ -215,9 +251,10 @@
     const name = $('fName').value.trim(), p = { category: form.cat, note: $('fNote').value.trim() }; p.name = name && name !== e.party ? name : '';
     if ($('fAmt')) { const a = digits($('fAmt').value); if (!a) { err.textContent = '원화 금액을 입력해 주세요.'; return; } p.amount = a; }
     if ($('fShare') && !$('fShare').disabled && $('fShare').value !== String(e.share)) { const s = digits($('fShare').value); if (s > e.amount) { err.textContent = '내 몫이 결제 금액보다 커요.'; return; } p.share = s; }
+    const fixed = $('fFix') && $('fFix').checked !== !!e.fixed ? $('fFix').checked : null; if (fixed != null) p.fixed = fixed;
     const items = [dec(e.id, p)]; items[0].value.hidden = false;
     if (form.canRule && $('fRule').checked) {
-      const v = { match: e.party, category: form.cat, name: p.name };
+      const v = { match: e.party, category: form.cat, name: p.name, ...(fixed != null ? { fixed } : {}) };
       if (form.scope === 'near') { v.min = Math.floor(e.amount * 0.7); v.max = Math.ceil(e.amount * 1.3); }
       if (form.time) { v.from = (e.hour + 22) % 24; v.to = (e.hour + 2) % 24; }
       // 같은 조건의 옛 규칙은 새 규칙으로 바꿈
@@ -270,8 +307,8 @@
   }
   function settings() {
     const last = data.raws.filter(r => r.app !== 'manual').slice(-1)[0];
-    open(`${head('내 알림 연결')}<p class="why">구글 Apps Script 주소와 PIN을 넣으면 내 가계부가 열려요. 이 기기에만 저장돼요.</p><div class="row"><label for="sApi">Apps Script 주소</label><input class="field" id="sApi" type="url" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(api)}"></div><div class="row"><label for="sPin">PIN</label><input class="field" id="sPin" type="password" inputmode="numeric" autocomplete="current-password"></div><div class="err"></div><button type="button" class="primary" data-act="connect">연결</button>${demo ? '' : `<button type="button" class="second" data-act="disconnect">이 기기에서 연결 끊기</button><p class="sub">마지막 알림: ${last ? dayName(C.kst(last.at).date) + ' ' + C.kst(last.at).time : '아직 없음'}</p>`}<button type="button" class="second" data-act="importer">과거 내역 가져오기</button>
-      ${data.rules.length ? `<div class="row" style="margin-top:16px"><div class="lb">기억한 분류 규칙</div>${data.rules.map(r => `<div class="it"><span class="ic">${icon(r.category)}</span><span class="tx"><b>${esc(r.name || r.match)}</b><small>${esc([r.match, r.dir === 'in' ? '받은 돈' : '', r.hide ? '집계 제외' : r.category, r.max != null ? (r.min === r.max ? won(r.min) : `${won(r.min)}~${won(r.max)}`) : '', r.split ? r.split.map(p => `${p.name} ${won(p.amount)}`).join(' + ') : '', r.from != null ? `${r.from}~${r.to}시` : ''].filter(Boolean).join(' · '))}</small></span><button type="button" class="link" data-delrule="${esc(r.id)}">삭제</button></div>`).join('')}</div>` : ''}`);
+    open(`${head('내 알림 연결')}<p class="why">구글 Apps Script 주소와 PIN을 넣으면 내 가계부가 열려요. 이 기기에만 저장돼요.</p><div class="row"><label for="sApi">Apps Script 주소</label><input class="field" id="sApi" type="url" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(api)}"></div><div class="row"><label for="sPin">PIN</label><input class="field" id="sPin" type="password" inputmode="numeric" autocomplete="current-password"></div><div class="err"></div><button type="button" class="primary" data-act="connect">연결</button>${demo ? '' : `<button type="button" class="second" data-act="disconnect">이 기기에서 연결 끊기</button><p class="sub">마지막 알림: ${last ? dayName(C.kst(last.at).date) + ' ' + C.kst(last.at).time : '아직 없음'}</p>`}${demo ? '' : !canPush() ? '<p class="sub">결제 알림은 아이폰 홈 화면에 추가한 앱에서 켤 수 있어요.</p>' : store.get('abPush') ? '<button type="button" class="second" data-act="pushOff">결제 알림 끄기</button>' : '<button type="button" class="second" data-act="pushOn">결제 알림 켜기</button><p class="sub">돈이 나가면 금액과 분류를 푸시로 알려줘요. 누르면 바로 분류를 고를 수 있어요.</p>'}<button type="button" class="second" data-act="importer">과거 내역 가져오기</button>
+      ${data.rules.length ? `<div class="row" style="margin-top:16px"><div class="lb">기억한 분류 규칙</div>${data.rules.map(r => `<div class="it"><span class="ic">${icon(r.category)}</span><span class="tx"><b>${esc(r.name || r.match)}</b><small>${esc([r.match + (r.starts ? '…' : ''), r.dir === 'in' ? '받은 돈' : '', r.hide ? '집계 제외' : r.category, r.max != null ? (r.min === r.max ? won(r.min) : `${won(r.min)}~${won(r.max)}`) : '', r.split ? r.split.map(p => `${p.name} ${won(p.amount)}`).join(' + ') : '', r.from != null ? `${r.from}~${r.to}시` : ''].filter(Boolean).join(' · '))}</small></span><button type="button" class="link" data-delrule="${esc(r.id)}">삭제</button></div>`).join('')}</div>` : ''}`);
   }
   async function connect() {
     const err = $('sheet').querySelector('.err'), u = $('sApi').value.trim(), p = $('sPin').value.trim();
@@ -298,6 +335,7 @@
     if (d.hide) return save([dec(d.hide, { hidden: true })], '지출에서 뺐어요');
     if (d.unlink) return save([{ type: 'decide', id: d.unlink, value: null }], '연결을 풀었어요');
     if (d.delrule) return save([{ type: 'rule', id: d.delrule, value: null }], '규칙을 지웠어요');
+    if (d.nofix != null) { state.nofix = d.nofix; store.set('abNofix', d.nofix || null); const y = scrollY; render(); return scrollTo(0, y); }
     if (d.gamt) { const same = state.gamt && state.gamt.key === d.g && state.gamt.amt === +d.gamt; state.gamt = same ? null : { key: d.g, amt: +d.gamt }; const y = scrollY; render(); return scrollTo(0, y); }
     if (d.gcat != null || d.gsee) {
       const g = book.asks.find(x => x.key === (d.gsee || d.g)); if (!g) return;
@@ -311,6 +349,7 @@
     if (d.line || d.span) { if (d.line) state.line = d.line; else state.span = +d.span; const y = scrollY; render(); return scrollTo(0, y); }
     if (d.own != null) return ownAsset(d.own);
     if (d.kind) { form.group = d.kind; return press('[data-kind]', b); }
+    if (d.quick) return quickSave(d.id, d.quick);
     if (d.pick) return edit(d.id, d.pick);
     if (d.entry) return edit(d.entry);
     if (d.fc) { form.cat = d.fc; return press('[data-fc]', b); }
@@ -318,7 +357,7 @@
     if ('time' in d) { form.time = !form.time; return b.setAttribute('aria-pressed', form.time); }
     if (d.split) { const e = find(form.id); $('fShare').value = Math.round(e.amount / d.split); return press('[data-split]', b); }
     if (d.dir) { form.dir = d.dir; $('mCats').hidden = d.dir === 'in'; return press('[data-dir]', b); }
-    ({ close, settings, importer, runImport, askClear, clearOld, connect, saveEntry, saveManual, saveOwn, dropOwn() { save([{ type: 'asset', id: form.own, value: null }], '지웠어요'); }, clearDay() { state.day = ''; render(); }, undo() { save([{ type: 'decide', id: form.id, value: null }], '되돌렸어요'); },
+    ({ close, settings, importer, runImport, askClear, clearOld, connect, saveEntry, saveManual, saveOwn, pushOn, pushOff, dropOwn() { save([{ type: 'asset', id: form.own, value: null }], '지웠어요'); }, clearDay() { state.day = ''; render(); }, undo() { save([{ type: 'decide', id: form.id, value: null }], '되돌렸어요'); },
       disconnect() { store.set('abApi', null); store.set('abPin', null); location.reload(); } }[d.act] || (() => {}))();
   });
   document.addEventListener('input', ev => { if (ev.target.id === 'q') { state.q = ev.target.value; $('listBody').innerHTML = listBody(); } if (ev.target.id === 'fRule') $('fScope').hidden = !ev.target.checked; });
@@ -333,5 +372,7 @@
   async function refresh() { if (demo || busy || $('dlg').open || (state.tab === 'list' && document.activeElement.id === 'q')) return; try { data = await call(); rebuild(); render(); } catch (e) { return toast(e.message); } loadAssets(); }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 
-  if (demo) { data = demoData(now()); sec = Assets.fromSheet(data.sheet); rebuild(); render(); } else { rebuild(); render(); refresh(); }
+  const ask = new URLSearchParams(location.search).get('ask'); if (ask) history.replaceState(null, '', location.pathname); // 푸시를 눌러서 열림
+  if (demo) { data = demoData(now()); sec = Assets.fromSheet(data.sheet); rebuild(); render(); } else { rebuild(); render(); if (ask) toast('불러오는 중이에요…'); await refresh(); }
+  if (ask) quick(ask);
 })();

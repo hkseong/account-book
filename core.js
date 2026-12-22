@@ -9,9 +9,14 @@
   'use strict';
 
   const CATEGORIES = [
-    ['식비', '🍚'], ['카페·간식', '☕'], ['편의점·마트', '🛒'], ['교통', '🚌'], ['생활·세탁', '🧺'], ['쇼핑', '🛍️'],
-    ['구독·통신', '📱'], ['문화·여가', '🎬'], ['건강', '💊'], ['교육', '📚'], ['경조사·선물', '🎁'], ['기타', '📎'],
+    ['식비', '🍚'], ['카페·편의점', '☕'], ['생활비', '🧺'], ['쇼핑', '🛍️'], ['교통', '🚌'], ['주거', '🏠'],
+    ['구독·통신', '📱'], ['여가', '🎬'], ['건강', '💊'], ['교육', '📚'], ['경조사·선물', '🎁'], ['기타', '📎'],
   ].map(([name, icon]) => ({ name, icon }));
+  // 예전 분류 이름으로 저장된 규칙과 결정은 읽을 때 새 이름으로 바꿈
+  const RENAMED = { '카페·간식': '카페·편의점', '편의점·마트': '카페·편의점', '생활·세탁': '생활비', '문화·여가': '여가' };
+  const nowName = v => !v || typeof v !== 'object' ? v : { ...v, ...(RENAMED[v.category] ? { category: RENAMED[v.category] } : {}), ...(v.split ? { split: v.split.map(nowName) } : {}) };
+  // 고정비는 분류가 아니라 표시. 이미 정해져 있어 줄이기 어려운 돈 (매달 나가지 않아도 됨)
+  const isFixed = e => e.dir === 'out' && !e.hidden && (e.category === '주거' || e.category === '구독·통신' || /할부|보험|월세/.test(e.name + e.party));
 
   // 앱 이름표(단축어에서 보내는 값) → 화면 이름. type: bank=계좌, card=카드, wallet=카카오페이
   const APPS = {
@@ -29,19 +34,19 @@
   const INVEST = /증권|적금|예금|청약|펀드/;
 
   // 온갖 것을 파는 곳. 가게 이름으로는 분류를 알 수 없어서 결제할 때마다 물음 (배달·구독처럼 용도가 정해진 이름은 빼고)
-  const MIXED = /쿠팡|쿠페이|11번가|십일번가|지마켓|G마켓|옥션|위메프|티몬|알리익스프레스|ALIEXPRESS|테무|TEMU|아마존|AMAZON|네이버\s?(페이|쇼핑|파이낸셜)|에스에스지|SSG|당근(페이|마켓)|인터넷쇼핑몰|토스\s?쇼핑|카카오톡?\s?쇼핑|^(주식회사|\(주\))?\s*카카오$/i;
+  const MIXED = /쿠팡|쿠페이|11번가|십일번가|지마켓|G마켓|옥션|위메프|티몬|알리익스프레스|ALIEXPRESS|테무|TEMU|아마존|AMAZON|네이버\s?(페이|쇼핑|파이낸셜)|에스에스지|SSG|당근(페이|마켓)|인터넷쇼핑몰|토스\s?쇼핑|카카오톡?\s?쇼핑|(?<!스)마트(?!\s?24)|코스트코|트레이더스|GS\s?(수퍼|더프레시)|^(주식회사|\(주\))?\s*카카오$/i;
   const mixed = party => MIXED.test(party) && !/이츠|멤버십|플레이|웹서비스|WEB\s*SERVICES|AWS/i.test(party);
 
   const KEYWORDS = [
-    ['카페·간식', /스타벅스|투썸|이디야|메가(엠지씨)?커피|컴포즈|빽다방|커피|카페|베이커리|파리바게|뚜레쥬르|던킨|배스킨|디저트/i],
-    ['편의점·마트', /CU\b|씨유|GS\s?25|세븐일레븐|이마트|홈플러스|롯데마트|하나로|(?<!스)마트|편의점|다이소|지에스25|코레일유통/i],
+    ['주거', /기숙사비|월세|관리비|관리단|전기요금|한국전력|도시가스|가스요금|수도요금/i],
+    ['생활비', /다이소|세탁|페이오티|런드리|워시|빨래|미용|헤어/i],
+    ['카페·편의점', /스타벅스|투썸|이디야|메가(엠지씨)?커피|컴포즈|빽다방|커피|카페|베이커리|파리바게|뚜레쥬르|던킨|배스킨|디저트|CU\b|씨유|GS\s?25|지에스\s?25|GSPay|세븐일레븐|코리아세븐|이마트\s?24|미니스톱|편의점|코레일유통/i],
     ['교통', /택시|카카오\s?T\b|코레일(?!유통)|KTX|SRT|버스|지하철|티머니|고속|주유|쏘카|항공|철도|전기차|자동차환|주차/i],
-    ['구독·통신', /(와우|네이버\S*)\s?멤버십|넷플릭스|NETFLIX|유튜브|YOUTUBE|스포티파이|SPOTIFY|APPLE|애플|멜론|디즈니|티빙|웨이브|SKT|SK텔레콤|\bKT(?=\d{6}|\b)|LG\s?U|통신|OPENAI|CLAUDE|ANTHROPIC|GOOGLE/i],
+    ['구독·통신', /(와우|네이버\S*)\s?멤버십|넷플릭스|NETFLIX|유튜브|YOUTUBE|스포티파이|SPOTIFY|APPLE|애플|멜론|디즈니|티빙|웨이브|SKT|SK텔레콤|\bKT(?=\d{6}|\b)|LG\s?U|(?<!정보)통신|OPENAI|CLAUDE|ANTHROPIC|GOOGLE/i],
     ['쇼핑', /쿠팡(?!이츠)|11번가|지마켓|무신사|올리브영|네이버쇼핑|유니클로|오늘의집/i],
     ['식비', /배달의민족|우아한형제|요기요|쿠팡이츠|식당|김밥|국밥|치킨|피자|버거|맥도날드|롯데리아|분식|갈비|고기|삼겹|초밥|스시|라멘|학식|푸드|푸디스트|반점|마라/i],
-    ['생활·세탁', /세탁|페이오티|런드리|워시|빨래|미용|헤어|관리비|전기요금|가스/i],
     ['건강', /약국|병원|의원|치과|안과|피트니스|헬스|짐\b/i],
-    ['문화·여가', /CGV|메가박스|롯데시네마|노래|PC방|피씨방|볼링|STEAM|스팀|XSOLLA|티켓|인터파크/i],
+    ['여가', /CGV|메가박스|롯데시네마|노래|PC방|피씨방|볼링|STEAM|스팀|XSOLLA|티켓|인터파크/i],
     ['교육', /서점|교보|예스24|알라딘|인쇄|복사|학원|강의|등록금/i],
   ];
 
@@ -133,7 +138,8 @@
   function ruleFits(r, party, amount, hour, dir, at) {
     if (r.until && at && new Date(at) > new Date(r.until)) return false; // '모르겠어요'는 그때까지의 내역에만 적용
     if ((r.dir || 'out') !== (dir || 'out')) return false;
-    if (keyOf(r.match) !== keyOf(party)) return false;
+    const m = keyOf(r.match), p = keyOf(party);
+    if (r.starts ? !m || !p.startsWith(m) : m !== p) return false; // starts: '삼성화12005'처럼 뒤에 달마다 다른 번호가 붙는 이름
     if (r.min != null && amount < r.min) return false;
     if (r.max != null && amount > r.max) return false;
     if (r.from != null && r.to != null) { // 22~2시처럼 자정을 넘는 구간도 허용
@@ -150,7 +156,7 @@
       const top = Math.max(...hit.map(ruleWeight)), best = hit.filter(r => ruleWeight(r) === top);
       const last = best[best.length - 1];
       if (new Set(best.map(r => r.category + '|' + (r.name || '') + '|' + !!r.hide)).size > 1) return { category: '', reason: '규칙이 겹쳐요', guess: last.category };
-      return { category: last.category, name: last.name || '', by: '내 규칙', hide: !!last.hide, why: last.why || '', parts: last.split || null, rule: true };
+      return { category: last.category, name: last.name || '', by: '내 규칙', hide: !!last.hide, why: last.why || '', parts: last.split || null, fixed: last.fixed, rule: true };
     }
     if (dir === 'in') return { category: '' };
     if (!party) return { category: '', reason: '사용처가 알림에 없어요' };
@@ -173,15 +179,15 @@
             if (Math.abs(income.amount - one * j) <= Math.max(10, one * j * 0.01)) { const s = 1 / (1 + (k - 2) * 0.12 + (j - 1) * 0.1); if (s > fit) { fit = s; note = `${k}명 중 ${j}명 몫`; } }
           }
         }
-        const group = /식비|카페|문화|교통/.test(e.category) ? 0.25 : 0;
+        const group = /식비|카페|여가|교통/.test(e.category) ? 0.25 : 0;
         return { id: e.id, score: fit + group + Math.max(0, 0.6 - days * 0.1), note };
       }).filter(c => c.score >= 0.5).sort((a, b) => b.score - a.score).slice(0, 4);
   }
 
   // ───────── 뱅크샐러드 파일 ─────────
   const NET = '송금·정산'; // 사람끼리 주고받은 돈. 보낸 돈은 더하고 받은 돈은 빼서 실제로 쓴 만큼만 남김
-  const BS_CAT = { 식비: '식비', '술/유흥': '식비', '카페/간식': '카페·간식', 교통: '교통', 자동차: '교통', 온라인쇼핑: '쇼핑', '패션/쇼핑': '쇼핑', '문화/여가': '문화·여가', '여행/숙박': '문화·여가', '의료/건강': '건강', '교육/학습': '교육', '경조/선물': '경조사·선물', 생활: '생활·세탁', '주거/통신': '생활·세탁', '뷰티/미용': '생활·세탁' };
-  const BS_SUB = { 편의점: '편의점·마트', 마트: '편의점·마트', 생필품: '편의점·마트', '가구/가전': '쇼핑', 화장품: '쇼핑', 서비스구독: '구독·통신', 앱스토어: '구독·통신', 휴대폰: '구독·통신', 인터넷: '구독·통신', 항공권: '교통' };
+  const BS_CAT = { 식비: '식비', '술/유흥': '식비', '카페/간식': '카페·편의점', 교통: '교통', 자동차: '교통', 온라인쇼핑: '쇼핑', '패션/쇼핑': '쇼핑', '문화/여가': '여가', '여행/숙박': '여가', '의료/건강': '건강', '교육/학습': '교육', '경조/선물': '경조사·선물', 생활: '생활비', '주거/통신': '주거', '뷰티/미용': '생활비' };
+  const BS_SUB = { 편의점: '카페·편의점', 마트: '생활비', 생필품: '생활비', '가구/가전': '쇼핑', 화장품: '쇼핑', 서비스구독: '구독·통신', 앱스토어: '구독·통신', 휴대폰: '구독·통신', 인터넷: '구독·통신', 항공권: '교통' };
   const BS_WEAK = /^(금융|미분류|자동차|이체|현금)$|결제\/충전|생활서비스|항공권/; // 뱅크샐러드 분류보다 가게 이름이 더 믿을 만한 곳
 
   /** 같은 거래면 언제 다시 가져와도 같은 id (32자리 16진수) */
@@ -249,6 +255,7 @@
         if (c.name && !d.name) x.name = c.name;
         if (c.hide) return hide(c.why || '내 규칙');
         if (c.parts) x.parts = c.parts;
+        if (c.fixed != null) x.fixed = c.fixed;
         if (!r.out && c.category === NET) x.offset = true;
         return cat(c.category, '내 규칙');
       }
@@ -300,7 +307,7 @@
   /** 알림(+ 가져온 과거 내역) 전체 → 가계부. sec: 증권 계좌 입출금(assets.js의 flows). 내 은행과 오간 돈을 알아보는 데만 씀.
    *  saving: 내 적금·청약으로 가는 이체에 찍히는 글자들. 알림에 이 글자가 있으면 지출이 아니라 저축 */
   function build(raws, rules, decisions, old, sec, saving) {
-    rules = rules || []; decisions = decisions || {}; old = old || [];
+    rules = (rules || []).map(nowName); old = old || []; decisions = Object.fromEntries(Object.entries(decisions || {}).map(([k, v]) => [k, nowName(v)]));
     const ev = raws.map(parse).sort((a, b) => new Date(a.at) - new Date(b.at) || (a.id < b.id ? -1 : 1));
     ev.forEach(e => { e.t = +new Date(e.at); e.src = [e.id]; const d = decisions[e.id]; if (d && d.amount > 0) { e.amount = d.amount; if (e.kind === 'unread') { e.kind = 'pay'; } } });
     if (saving && saving.length) { const byRaw = {}; raws.forEach(r => { byRaw[r.id] = r; }); ev.forEach(e => { e.saving = e.type === 'bank' && e.dir === 'out' && mentions(byRaw[e.id], saving); }); }
@@ -377,12 +384,13 @@
       const own = classify(e.party, e.amount, k.hour, rules, 'out', e.at);
       if (own.hide && !d.category) { x.hidden = true; x.by = own.why || '내 규칙'; return x; }
       if (own.parts && !d.category) x.parts = own.parts;
+      if (own.fixed != null) x.fixed = own.fixed;
       if (e.saving && !d.category) { x.hidden = true; x.by = '저축·투자'; return x; }
       if (e.type === 'bank' && e.kind === 'move' && !d.category && (CARD_BILL.test(e.party) || INVEST.test(e.party))) {
         x.hidden = true; x.by = CARD_BILL.test(e.party) ? '카드대금' : '저축·투자'; return x;
       }
       if (d.category) { x.category = d.category; x.by = '직접 지정'; }
-      else if (e.manualCat) { x.category = e.manualCat; x.by = '직접 입력'; }
+      else if (e.manualCat) { x.category = RENAMED[e.manualCat] || e.manualCat; x.by = '직접 입력'; }
       else if (e.person && !own.rule) { x.status = 'review'; x.ask = 'send'; x.reason = `${e.party || '누군가'}에게 보낸 돈이에요. 무엇이었나요?`; x.guess = k.hour >= 11 ? '식비' : ''; }
       else if (e.type === 'bank' && e.party === '카카오페이') { x.status = 'review'; x.ask = 'category'; x.reason = '카카오페이로 나갔지만 어디에 썼는지 몰라요'; x.vague = true; }
       else {
@@ -404,6 +412,8 @@
       if (left > 0) out.push({ ...e, amount: left, share: left, whole: e.amount });
       return out;
     });
+
+    entries.forEach(e => { const f = (decisions[e.id] || {}).fixed; e.fixed = f != null ? f : e.fixed != null ? e.fixed : isFixed(e); });
 
     // 6) 확정된 정산은 원래 결제의 내 몫에서 뺌
     const byId = {}; entries.forEach(e => { byId[e.id] = e; });
@@ -456,9 +466,35 @@
       if (!gaps.every(g => g >= 25 && g <= 36) || !l.every(e => Math.abs(e.amount - mid) <= mid * 0.1)) return null;
       const last = l[l.length - 1], next = +new Date(last.at) + 30.4 * DAY;
       if (now - next > 12 * DAY) return null; // 해지한 구독
-      return { name: last.name, category: last.category, amount: last.amount, day: +last.date.slice(8), next: new Date(next).toISOString() };
+      return { name: last.name, category: last.category, fixed: last.fixed, amount: last.amount, day: +last.date.slice(8), next: new Date(next).toISOString() };
     }).filter(Boolean).sort((a, b) => b.amount - a.amount);
   }
+
+  /** 최근 1년 고정비를 이름별로. 학기마다 내는 기숙사비처럼 매달이 아닌 것도 포함 */
+  function fixedCosts(entries, now) {
+    const by = {}, from = now - 365 * DAY;
+    spend(entries).filter(e => e.fixed && +new Date(e.at) >= from).forEach(e => { const k = keyOf(e.name); (by[k] = by[k] || []).push(e); });
+    const list = Object.values(by).map(l => { const last = l[l.length - 1]; return { name: last.name, category: last.category, n: l.length, total: sum(l), last: last.share, date: last.date }; }).sort((a, b) => b.total - a.total);
+    const first = entries.length ? +new Date(entries[0].at) : now, months = Math.max(1, Math.min(12, (now - Math.max(first, from)) / (30.4 * DAY))); // 기록이 1년이 안 되면 있는 기간으로 나눔
+    return { list, months, total: list.reduce((s, x) => s + x.total, 0) };
+  }
+
+  // ───────── 결제 직후 푸시 ─────────
+  /** 방금 저장한 알림 id → { show: 알림 제목, sub: 둘째 줄, ask: 골라야 하는지 }. 띄울 게 없으면 show가 빈 글자 */
+  function reply(book, id) {
+    const mine = book.entries.filter(e => e.id === id), e = mine[0];
+    if (!e) {
+      const i = book.internal.find(x => x.id === id);
+      if (i) return { show: i.dir === 'out' && i.why === '내 계좌끼리 이체' ? `${won(i.amount)} · 지출 아님` : '', sub: '내 계좌끼리 옮긴 돈' }; // 카드 승인과 겹친 출금 등은 조용히
+      return { show: book.unread.some(x => x.id === id) ? '읽지 못한 알림이에요' : '', ask: true };
+    }
+    const amt = (e.dir === 'in' ? '+' : '') + (e.amount ? won(e.whole || e.amount) : e.cur.code + ' ' + e.cur.amount), shop = mine.length > 1 ? e.party : e.name;
+    if (e.hidden) return { show: `${amt} · 지출 아님`, sub: `${shop} · ${e.by}` };
+    if (e.status !== 'review') return { show: `${amt} · ${mine.length > 1 ? mine.map(x => `${x.category} ${won(x.amount)}`).join(', ') : e.category}`, sub: shop };
+    return { show: `${amt} · ${shop}`, ask: true };
+  }
+  /** 한 번 답하면 다음부터 그대로 써도 되는 곳인지. 사람일 수도 있는 이름, 여러 가지를 파는 곳, 대행사는 그때그때 물음 */
+  const learnable = e => !!e.party && !e.person && !mixed(e.party) && !PG.test(e.party) && !KAKAO.test(e.party) && !['manual', 'bs'].includes(e.app) && !/^(토스|토뱅)\s|^[가-힣*]{2,4}$/.test(e.party);
 
   /** 문장으로 읽는 분석. 숫자는 모두 여기서 직접 계산 */
   function insights(entries, now) {
@@ -479,5 +515,5 @@
     return out.slice(0, 5);
   }
 
-  root.Core = { CATEGORIES, APPS, PG, NET, parse, build, fromBanksalad, flow, classify, month, recurring, insights, spend, sum, median, kst, daysIn, shiftYm, keyOf, won, norm, idOf, mentions, mixed };
+  root.Core = { CATEGORIES, APPS, PG, NET, parse, build, fromBanksalad, flow, classify, month, recurring, insights, spend, sum, median, kst, daysIn, shiftYm, keyOf, won, norm, idOf, mentions, mixed, fixedCosts, reply, learnable };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

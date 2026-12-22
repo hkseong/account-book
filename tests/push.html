@@ -1,0 +1,19 @@
+<!DOCTYPE html><meta charset="utf-8"><title>푸시 암호 확인</title><pre id="o"></pre>
+<!-- Push.gs의 암호 코드를 브라우저 내장 암호 기능(WebCrypto)으로 되풀어 봄. 로컬 서버에서 열기 -->
+<script type="module">
+const src = await (await fetch('../apps-script/Push.gs')).text(), WP = new Function(src.split('const APP_URL')[0] + ';return WebPush')();
+const S = crypto.subtle, rnd = n => [...crypto.getRandomValues(new Uint8Array(n))], u = a => new Uint8Array(a), T = new TextEncoder(), cat = (...a) => u(a.flatMap(x => [...x]));
+const hk = async (salt, ikm, info, len) => u(await S.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info }, await S.importKey('raw', ikm, 'HKDF', false, ['deriveBits']), len * 8));
+let ok = 0, bad = 0;
+for (let i = 0; i < 30; i++) {
+  const text = '18,900원 · 쿠팡 🛍️'.repeat(i % 7 + 1), ua = await S.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']), uaPub = u(await S.exportKey('raw', ua.publicKey)), auth = u(rnd(16));
+  const m = u(WP.encrypt(text, WP.b64([...uaPub]), WP.b64([...auth]), rnd)), salt = m.slice(0, 16), as = m.slice(21, 86);
+  const shared = u(await S.deriveBits({ name: 'ECDH', public: await S.importKey('raw', as, { name: 'ECDH', namedCurve: 'P-256' }, false, []) }, ua.privateKey, 256));
+  const ikm = await hk(auth, shared, cat(T.encode('WebPush: info\0'), uaPub, as), 32), key = await hk(salt, ikm, T.encode('Content-Encoding: aes128gcm\0'), 16), iv = await hk(salt, ikm, T.encode('Content-Encoding: nonce\0'), 12);
+  let got = ''; try { got = new TextDecoder().decode(u(await S.decrypt({ name: 'AES-GCM', iv }, await S.importKey('raw', key, 'AES-GCM', false, ['decrypt']), m.slice(86)))); } catch (e) {}
+  const priv = WP.newKey(rnd), [, t, k] = WP.vapid(priv, 'https://web.push.apple.com', 'https://example.com/', Date.now(), rnd).match(/t=(.+), k=(.+)/), [h, c, s] = t.split('.');
+  const sig = await S.verify({ name: 'ECDSA', hash: 'SHA-256' }, await S.importKey('raw', u(WP.unb64(k)), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']), u(WP.unb64(s)), T.encode(h + '.' + c));
+  got === text + '\x02' && sig ? ok++ : bad++;
+}
+document.getElementById('o').textContent = `${ok}개 통과, ${bad}개 실패`;
+</script>

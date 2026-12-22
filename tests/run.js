@@ -38,6 +38,19 @@ const B = (raws, rules, dec) => Core.build(raws, rules, dec);
   eq('파일을 가져와도 물어볼 알림은 남음', Core.build([N('hana', '05T12:00', '체크카드 결제 20,000원', '쿠팡')], [], {}, old).entries.map(e => [e.app, e.status]), [['hana', 'review']]);
   eq('알림 없는 과거 내역은 묻지 않음', Core.build([], [], {}, old).entries.map(e => [e.category, e.status]), [['쇼핑', 'ok']]);
 }
+// 새 분류 이름, 고정비, 푸시 문구
+{
+  const one = (p, rules, dec) => Core.build([N('hana', '05T12:00', '체크카드 결제 20,000원', p, 'c')], rules || [], dec || {}).entries[0];
+  eq('가게별 분류', ['다이소 중앙점', 'GS25 중앙점', '이마트24 역점', '스타벅스', '행복PC방', '기숙사비'].map(p => one(p).category), ['생활비', '카페·편의점', '카페·편의점', '카페·편의점', '여가', '주거']);
+  eq('대형마트는 물음', one('이마트 중앙점').status, 'review');
+  eq('예전 이름으로 저장한 것도 새 이름으로', [one('행복상회', [{ match: '행복상회', category: '생활·세탁' }]).category, one('행복상회', [], { c: { category: '편의점·마트' } }).category], ['생활비', '카페·편의점']);
+  eq('뒤에 번호가 바뀌는 이름', [one('삼성화12005', [{ match: '삼성화', starts: true, category: '교통', name: '보험' }]).name, one('삼성화12005', [{ match: '삼성화', category: '교통' }]).status], ['보험', 'review']);
+  eq('고정비 표시', [one('월세').fixed, one('넷플릭스').fixed, one('김밥천국').fixed, one('김밥천국', [{ match: '김밥천국', category: '식비', fixed: true }]).fixed, one('넷플릭스', [], { c: { fixed: false } }).fixed], [true, true, false, true, false]);
+  const say = (raws, id, rules) => Core.reply(Core.build(raws, rules || [], {}), id);
+  eq('푸시: 카드 승인과 겹친 출금은 조용히', say([N('kbcard', '01T12:00', '9,000원 결제', '김밥천국', 'a'), N('kb', '01T12:01', '출금 9,000원', '체크카드 잔액 91,000원', 'b')], 'b').show, '');
+  eq('푸시: 내 계좌끼리', say([N('hana', '01T12:00', '출금 9,000원', '홍길동', 'a'), N('kb', '01T12:00', '입금 9,000원', '홍길동', 'b')], 'a').show, '9,000원 · 지출 아님');
+  eq('사람일 수 있는 이름은 규칙으로 안 만듦', ['홍길동', '토스 홍길동', '쿠팡', '나이스페이', '행복한 가게'].map(p => Core.learnable(one(p))), [false, false, false, false, true]);
+}
 // 실제 양식 (2026-12-23 확인, 토스로 하나→국민 이체). 이름·계좌·잔액은 바꿔 적음. 하나은행은 전각 공백(\u3000)을 씀
 const HANA = (bal, acct) => `출금 10,000원 토스\u3000홍길동\u3000 잔액 ${bal}원\n12/23 01:00 ${acct || '123-******-45678'}`;
 const KB = bal => `홍*동님 12/23 01:00 123456-**-***789 홍길동 전자금융입금 10,000 잔액${bal}`;
@@ -89,8 +102,8 @@ eq('카드대금은 지출 아님', Core.spend(B([N('hana', '01T12:00', '출금 
 eq('광고 단어가 섞인 결제도 기록', P('hana', '결제 완료 5,000원', '이벤트플라워')[0], 'pay');
 
 // 규칙
-const wash = [{ match: '토스페이먼츠', category: '생활·세탁', name: '기숙사 세탁기', min: 1000, max: 2000 }];
-eq('대행사 + 금액대 규칙', brief(B([N('hana', '01T20:00', '결제 1,500원', '토스페이먼츠'), N('hana', '01T21:00', '결제 39,000원', '토스페이먼츠')], wash)).map(x => [x[0], x[4], x[5]]), [['기숙사 세탁기', '생활·세탁', 'ok'], ['토스페이먼츠', '', 'review']]);
+const wash = [{ match: '토스페이먼츠', category: '생활비', name: '기숙사 세탁기', min: 1000, max: 2000 }];
+eq('대행사 + 금액대 규칙', brief(B([N('hana', '01T20:00', '결제 1,500원', '토스페이먼츠'), N('hana', '01T21:00', '결제 39,000원', '토스페이먼츠')], wash)).map(x => [x[0], x[4], x[5]]), [['기숙사 세탁기', '생활비', 'ok'], ['토스페이먼츠', '', 'review']]);
 eq('겹치는 규칙은 물음', Core.classify('토스페이먼츠', 1500, 20, wash.concat({ match: '토스페이먼츠', category: '식비', min: 1000, max: 3000 })).category, '');
 eq('자정 넘는 시간대', Core.classify('가게', 100, 1, [{ match: '가게', category: '기타', from: 22, to: 2 }]).category, '기타');
 eq('직접 지정이 규칙보다 우선', B([N('hana', '01T20:00', '결제 1,500원', '토스페이먼츠', 'z')], wash, { z: { category: '식비' } }).entries[0].category, '식비');
@@ -126,9 +139,9 @@ eq('달 이동', [Core.shiftYm('2026-01', -1), Core.shiftYm('2026-12', 1), Core.
   eq('모르는 송금은 묶어서 한 번 묻고, 답하기 전엔 세지 않음', [q.asks.length, q.asks[0].n, q.review.length, net(q)], [1, 2, 0, 0]);
   const w = run(rent, [], [{ match: '토스 홍길동', dir: 'out', category: '기타' }]); eq('묶음 답이 모두에 적용', [w.asks.length, net(w)], [0, 6e5]);
   eq('지출 아님 규칙', net(run(rent, [], [{ match: '토스 홍길동', dir: 'out', hide: true }])), 0);
-  const S = [{ amount: 4e5, category: '교통', name: '차 할부' }, { amount: 12e4, category: '생활·세탁', name: '기숙사비' }], sp = [{ match: '토스 홍길동', dir: 'out', category: '교통', min: 52e4, max: 52e4, split: S }];
+  const S = [{ amount: 4e5, category: '교통', name: '차 할부' }, { amount: 12e4, category: '생활비', name: '기숙사비' }], sp = [{ match: '토스 홍길동', dir: 'out', category: '교통', min: 52e4, max: 52e4, split: S }];
   const s = run([R(1, '이체', '이체', '', '토스 홍길동', -52e4)], [], sp);
-  eq('한 번에 보낸 돈을 용도별로 나눔', [s.entries.map(e => [e.name, e.amount, e.category]), net(s)], [[['차 할부', 4e5, '교통'], ['기숙사비', 12e4, '생활·세탁']], 52e4]);
+  eq('한 번에 보낸 돈을 용도별로 나눔', [s.entries.map(e => [e.name, e.amount, e.category]), net(s)], [[['차 할부', 4e5, '교통'], ['기숙사비', 12e4, '생활비']], 52e4]);
   eq('알림으로 온 같은 송금도 나눔', B([N('auto', '01T01:00', '', HANA('300,000').replace('10,000원', '520,000원'))], sp).entries.map(e => e.amount), [4e5, 12e4]);
   eq('다른 금액에는 적용 안 함', run([R(1, '이체', '이체', '', '토스 홍길동', -6e5)], [], sp).asks.length, 1);
   eq('빌렸다 갚은 돈은 없던 일', run([R(1, '이체', '이체', '', '홍길동', 7e4, 'A'), R(9, '이체', '이체', '', '토스 홍길동', -7e4, 'B')]).entries.length, 0);

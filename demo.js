@@ -42,5 +42,5 @@ window.demoData = function (now) {
   }
   cash(20, 'CMA', '입금', 200000, '문자자동 10:00 잔액=1712000');
   const assets = [{ id: 'o1', name: '주택청약', group: 'save', amount: 1200000, at: dd(9) }];
-  return { raws, decisions, sheet, assets, rules: [{ id: 'd1', match: '토스페이먼츠', category: '생활·세탁', name: '기숙사 세탁기', min: 1000, max: 2000 }] };
+  return { raws, decisions, sheet, assets, rules: [{ id: 'd1', match: '토스페이먼츠', category: '생활비', name: '기숙사 세탁기', min: 1000, max: 2000 }] };
 };

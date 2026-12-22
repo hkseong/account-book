@@ -1,7 +1,7 @@
 /**
  * Account Book - Apps Script (보관함 + API)
- * 여기서는 알림을 해석하지 않고 원문 그대로 쌓기만 한다. 해석은 화면(core.js)이 하므로
- * 파서를 고쳐도 이 파일을 다시 배포할 필요가 없다.
+ * 알림은 해석하지 않고 원문 그대로 쌓는다. 해석은 화면(core.js)이 한다.
+ * 결제 직후 푸시(Push.gs)의 문구만 서버에서 core.js와 같은 파일(Core.gs)로 만든다. 분류를 고치면 Core.gs도 새로 붙여넣고 배포할 것.
  *
  * 시트: 알림(원문, 절대 고치지 않음) / 규칙 / 결정 / 과거내역(파일과 CMA에서 가져온 것) / 자산(직접 적은 잔액)
  * 스크립트 속성: PIN(화면용), NOTI_TOKEN(단축어용, makeToken이 만듦), ASSET_SHEET(증권 시트 id, Assets.gs)
@@ -9,7 +9,7 @@
  * 쓰기 권한은 이 시트 하나로만 제한한다. 다른 시트는 Assets.gs가 읽기만 한다 (appsscript.json).
  * @OnlyCurrentDoc
  */
-const CODE_VERSION = '3';
+const CODE_VERSION = '4';
 const SHEETS = {
   noti: ['알림', ['id', '받은시각', '앱', '미리보기', '원본(JSON)']],
   rule: ['규칙', ['id', '원본(JSON)']],
@@ -63,12 +63,14 @@ function notify_(req) {
   n.at = (n.timeGuessed ? new Date() : t).toISOString();
   // 같은 알림의 재전송만 걸러냄. 시각이 다르면 내용이 같아도 별개 거래(세탁기 두 번 등)
   n.id = hash_([app, n.at, n.title, n.subtitle, n.body].join('\u0001'));
-  return locked_(() => {
+  const out = locked_(() => {
     const sh = sheet_('noti'), last = sh.getLastRow(), from = Math.max(2, last - 499);
     if (last > 1 && sh.getRange(from, 1, last - from + 1, 1).getValues().some(r => r[0] === n.id)) return { ok: true, result: '이미 받은 알림' };
     append_(sh, n);
     return { ok: true, result: '저장했습니다' };
   });
+  if (out.result === '저장했습니다') try { pushFor_(n); } catch (err) { console.log('푸시 실패: ' + err.message); }
+  return out;
 }
 
 function append_(sh, n) {
@@ -81,6 +83,7 @@ function append_(sh, n) {
 function userAction_(req) {
   checkPin_(req.pin);
   if (req.action === 'assets') return { ok: true, data: readAssets_() }; // 따로 불러서 증권 쪽이 실패해도 가계부는 열림
+  if (/^push/.test(req.action)) return pushAction_(req);
   if (req.action === 'import') { const added = locked_(() => import_(req.rows)); return { ok: true, added, data: readAll_() }; }
   if (req.action === 'importClear') locked_(() => { const sh = sheet_('old'), n = sh.getLastRow(); if (n > 1) sh.getRange(2, 1, n - 1, 4).clearContent(); });
   const items = req.items || [];
@@ -129,8 +132,9 @@ function change_(it) {
   } else throw new Error('알 수 없는 요청: ' + it.type);
 }
 
-function readAll_() {
-  const rows = k => { const sh = sheet_(k), n = sh.getLastRow(); return n < 2 ? [] : sh.getRange(2, 1, n - 1, sh.getLastColumn()).getValues(); };
+/** recent를 주면 최근 알림만, 과거내역은 빼고 읽음 (푸시 문구용) */
+function readAll_(recent) {
+  const rows = k => { const sh = sheet_(k), n = sh.getLastRow(), from = recent && k === 'noti' ? Math.max(2, n - recent + 1) : 2; return n < 2 ? [] : sh.getRange(from, 1, n - from + 1, sh.getLastColumn()).getValues(); };
   const parse = s => { try { return JSON.parse(s); } catch (e) { return null; } };
   const decisions = {};
   rows('dec').forEach(r => { const v = parse(r[1]); if (v) decisions[r[0]] = v; });
@@ -138,7 +142,7 @@ function readAll_() {
     raws: rows('noti').map(r => parse(r[4])).filter(Boolean),
     rules: rows('rule').map(r => { const v = parse(r[1]); return v && Object.assign(v, { id: String(r[0]) }); }).filter(Boolean),
     assets: rows('asset').map(r => { const v = parse(r[1]); return v && Object.assign(v, { id: String(r[0]) }); }).filter(Boolean),
-    old: rows('old').map(r => parse(r[3])).filter(Boolean),
+    old: recent ? [] : rows('old').map(r => parse(r[3])).filter(Boolean),
     decisions, version: CODE_VERSION,
   };
 }
