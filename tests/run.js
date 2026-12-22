@@ -25,6 +25,19 @@ eq('할부', Core.parse(N('kbcard', '01T12:00', '300,000원 승인', '애플스�
 eq('해외결제', Core.parse(N('hanacard', '01T12:00', '해외 승인', 'USD 20.00 OPENAI')).cur, { code: 'USD', amount: 20 });
 
 const B = (raws, rules, dec) => Core.build(raws, rules, dec);
+// 여러 가지를 파는 곳은 매번 물음
+{
+  const c = (p, rules, amt) => { const r = Core.build([N('hana', '05T12:00', `체크카드 결제 ${(amt || 20000).toLocaleString('en-US')}원`, p)], rules || [], {}).entries[0]; return [r.status, r.category]; };
+  ['쿠팡', '쿠팡(쿠페이)_나이스', '쿠팡_주', '11번가', '네이버페이', '당근페이', '주식회사 카카오', '알리익스프레스'].forEach(p => eq('매번 물음: ' + p, c(p), ['review', '']));
+  eq('배달은 식비', c('쿠팡이츠_KICC'), ['ok', '식비']);
+  eq('멤버십은 구독', [c('쿠팡(와우멤버십)_KCP'), c('네이버플러스멤버십')], [['ok', '구독·통신'], ['ok', '구독·통신']]);
+  eq('택시·한 분야 가게는 그대로', [c('카카오_택시8'), c('무신사'), c('올리브영')], [['ok', '교통'], ['ok', '쇼핑'], ['ok', '쇼핑']]);
+  eq('내 규칙이 있으면 그대로', c('쿠팡', [{ match: '쿠팡', category: '식비', min: 15000, max: 25000 }]), ['ok', '식비']);
+  eq('한 건 답해도 다음 건은 다시 물음', Core.build([N('hana', '05T12:00', '체크카드 결제 20,000원', '쿠팡', 'c1'), N('hana', '06T12:00', '체크카드 결제 9,000원', '쿠팡', 'c2')], [], { c1: { category: '식비' } }).entries.map(e => e.status), ['ok', 'review']);
+  const old = [{ id: 'o1', at: '2026-12-05T03:00:00Z', t: '지출', c: '온라인쇼핑', s: '인터넷쇼핑', n: '쿠팡', a: -20000, p: '하나' }];
+  eq('파일을 가져와도 물어볼 알림은 남음', Core.build([N('hana', '05T12:00', '체크카드 결제 20,000원', '쿠팡')], [], {}, old).entries.map(e => [e.app, e.status]), [['hana', 'review']]);
+  eq('알림 없는 과거 내역은 묻지 않음', Core.build([], [], {}, old).entries.map(e => [e.category, e.status]), [['쇼핑', 'ok']]);
+}
 // 실제 양식 (2026-12-23 확인, 토스로 하나→국민 이체). 이름·계좌·잔액은 바꿔 적음. 하나은행은 전각 공백(\u3000)을 씀
 const HANA = (bal, acct) => `출금 10,000원 토스\u3000홍길동\u3000 잔액 ${bal}원\n12/23 01:00 ${acct || '123-******-45678'}`;
 const KB = bal => `홍*동님 12/23 01:00 123456-**-***789 홍길동 전자금융입금 10,000 잔액${bal}`;

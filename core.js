@@ -28,11 +28,15 @@
   const CARD_BILL = /카드\s*대금|(하나|국민|KB)\s*카드(?!.*(결제|승인))/i;
   const INVEST = /증권|적금|예금|청약|펀드/;
 
+  // 온갖 것을 파는 곳. 가게 이름으로는 분류를 알 수 없어서 결제할 때마다 물음 (배달·구독처럼 용도가 정해진 이름은 빼고)
+  const MIXED = /쿠팡|쿠페이|11번가|십일번가|지마켓|G마켓|옥션|위메프|티몬|알리익스프레스|ALIEXPRESS|테무|TEMU|아마존|AMAZON|네이버\s?(페이|쇼핑|파이낸셜)|에스에스지|SSG|당근(페이|마켓)|인터넷쇼핑몰|토스\s?쇼핑|카카오톡?\s?쇼핑|^(주식회사|\(주\))?\s*카카오$/i;
+  const mixed = party => MIXED.test(party) && !/이츠|멤버십|플레이|웹서비스|WEB\s*SERVICES|AWS/i.test(party);
+
   const KEYWORDS = [
     ['카페·간식', /스타벅스|투썸|이디야|메가(엠지씨)?커피|컴포즈|빽다방|커피|카페|베이커리|파리바게|뚜레쥬르|던킨|배스킨|디저트/i],
     ['편의점·마트', /CU\b|씨유|GS\s?25|세븐일레븐|이마트|홈플러스|롯데마트|하나로|(?<!스)마트|편의점|다이소|지에스25|코레일유통/i],
     ['교통', /택시|카카오\s?T\b|코레일(?!유통)|KTX|SRT|버스|지하철|티머니|고속|주유|쏘카|항공|철도|전기차|자동차환|주차/i],
-    ['구독·통신', /넷플릭스|NETFLIX|유튜브|YOUTUBE|스포티파이|SPOTIFY|APPLE|애플|멜론|디즈니|티빙|웨이브|SKT|SK텔레콤|\bKT(?=\d{6}|\b)|LG\s?U|통신|OPENAI|CLAUDE|ANTHROPIC|GOOGLE/i],
+    ['구독·통신', /(와우|네이버\S*)\s?멤버십|넷플릭스|NETFLIX|유튜브|YOUTUBE|스포티파이|SPOTIFY|APPLE|애플|멜론|디즈니|티빙|웨이브|SKT|SK텔레콤|\bKT(?=\d{6}|\b)|LG\s?U|통신|OPENAI|CLAUDE|ANTHROPIC|GOOGLE/i],
     ['쇼핑', /쿠팡(?!이츠)|11번가|지마켓|무신사|올리브영|네이버쇼핑|유니클로|오늘의집/i],
     ['식비', /배달의민족|우아한형제|요기요|쿠팡이츠|식당|김밥|국밥|치킨|피자|버거|맥도날드|롯데리아|분식|갈비|고기|삼겹|초밥|스시|라멘|학식|푸드|푸디스트|반점|마라/i],
     ['생활·세탁', /세탁|페이오티|런드리|워시|빨래|미용|헤어|관리비|전기요금|가스/i],
@@ -150,7 +154,8 @@
     }
     if (dir === 'in') return { category: '' };
     if (!party) return { category: '', reason: '사용처가 알림에 없어요' };
-    const kw = KEYWORDS.find(([, re]) => re.test(party)); // '쿠팡_KICC'처럼 가게와 대행사가 같이 오면 가게로 판단
+    const many = mixed(party), kw = KEYWORDS.find(([, re]) => re.test(party)); // '쿠팡_KICC'처럼 가게와 대행사가 같이 오면 가게로 판단
+    if (many) return { category: kw ? kw[0] : '', by: '이름으로 추정', reason: '여러 가지를 파는 곳이에요. 무엇을 샀나요?', mixed: true };
     if (!kw && PG.test(party)) return { category: '', reason: '결제대행사 이름만 보여요' };
     return kw ? { category: kw[0], by: '이름으로 추정' } : { category: '', reason: '처음 보는 곳이에요' };
   }
@@ -275,15 +280,15 @@
     return { entries, internal, asks };
   }
 
-  /** 알림과 파일에 같은 거래가 있으면 한쪽만 남김. 내가 손댄 알림이 우선, 아니면 정보가 많은 파일 쪽 */
-  function overlap(ev, old, decisions) {
+  /** 알림과 파일에 같은 거래가 있으면 한쪽만 남김. 내가 손댄 알림과 물어볼 알림(쿠팡 등)이 우선, 아니면 정보가 많은 파일 쪽 */
+  function overlap(ev, old, decisions, rules) {
     const gone = new Set(), taken = new Set();
     if (!old.length) return gone;
     ev.filter(e => ['pay', 'move', 'cancel', 'charge'].includes(e.kind) && e.type !== 'manual' && e.amount).forEach(e => {
       const near = old.filter(r => !taken.has(r.id) && Math.abs(r.a) === e.amount && (r.a < 0) === (e.dir === 'out') && Math.abs(new Date(r.at) - e.t) <= 5 * MIN)
         .sort((a, b) => ((b.t === '이체') - (a.t === '이체')) * (e.kind === 'move' ? 1 : -1) || Math.abs(new Date(a.at) - e.t) - Math.abs(new Date(b.at) - e.t));
       if (!near.length) return;
-      if (decisions[e.id]) { const a = near[0], b = near.find(r => (r.t === '이체') !== (a.t === '이체')); [a, b].forEach(r => { if (r) { gone.add(r.id); taken.add(r.id); } }); }
+      if (decisions[e.id] || (e.dir === 'out' && classify(e.party, e.amount, kst(e.at).hour, rules, 'out', e.at).mixed)) { const a = near[0], b = near.find(r => (r.t === '이체') !== (a.t === '이체')); [a, b].forEach(r => { if (r) { gone.add(r.id); taken.add(r.id); } }); }
       else { gone.add(e.id); taken.add(near[0].id); }
     });
     return gone;
@@ -300,7 +305,7 @@
     ev.forEach(e => { e.t = +new Date(e.at); e.src = [e.id]; const d = decisions[e.id]; if (d && d.amount > 0) { e.amount = d.amount; if (e.kind === 'unread') { e.kind = 'pay'; } } });
     if (saving && saving.length) { const byRaw = {}; raws.forEach(r => { byRaw[r.id] = r; }); ev.forEach(e => { e.saving = e.type === 'bank' && e.dir === 'out' && mentions(byRaw[e.id], saving); }); }
     const skipped = ev.filter(e => e.kind === 'skip'), unread = ev.filter(e => e.kind === 'unread' && !(decisions[e.id] || {}).hidden);
-    const gone = overlap(ev, old.filter(r => r.s !== '증권'), decisions);
+    const gone = overlap(ev, old.filter(r => r.s !== '증권'), decisions, rules);
     // 비상금(CMA)에서 내 은행으로 옮긴 돈인데 은행 알림이 늦게 온 경우
     old.filter(r => r.s === '증권').forEach(r => { const e = ev.find(x => x.type === 'bank' && x.dir === 'in' && x.amount === -r.a && Math.abs(x.t - new Date(r.at)) <= 10 * MIN); if (e) gone.add(r.id); });
     const past = buildOld(old.filter(r => !gone.has(r.id)), rules, decisions);
@@ -381,7 +386,7 @@
       else if (e.person && !own.rule) { x.status = 'review'; x.ask = 'send'; x.reason = `${e.party || '누군가'}에게 보낸 돈이에요. 무엇이었나요?`; x.guess = k.hour >= 11 ? '식비' : ''; }
       else if (e.type === 'bank' && e.party === '카카오페이') { x.status = 'review'; x.ask = 'category'; x.reason = '카카오페이로 나갔지만 어디에 썼는지 몰라요'; x.vague = true; }
       else {
-        const c = own;
+        const c = own.mixed ? { category: '', reason: own.reason, guess: own.category } : own;
         x.category = c.category; x.by = c.by || ''; if (c.name && !d.name) x.name = c.name;
         if (!c.category) { x.status = 'review'; x.ask = 'category'; x.reason = c.reason; x.guess = c.guess || ''; x.vague = !e.party || PG.test(e.party); }
       }
@@ -474,5 +479,5 @@
     return out.slice(0, 5);
   }
 
-  root.Core = { CATEGORIES, APPS, PG, NET, parse, build, fromBanksalad, flow, classify, month, recurring, insights, spend, sum, median, kst, daysIn, shiftYm, keyOf, won, norm, idOf, mentions };
+  root.Core = { CATEGORIES, APPS, PG, NET, parse, build, fromBanksalad, flow, classify, month, recurring, insights, spend, sum, median, kst, daysIn, shiftYm, keyOf, won, norm, idOf, mentions, mixed };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
