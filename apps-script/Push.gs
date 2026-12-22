@@ -3,7 +3,7 @@
  * 내용은 폰의 키로 암호화해서 보내므로 애플·구글 푸시 서버도 읽을 수 없다.
  * Apps Script에는 타원곡선과 AES가 없어서 WebPush 안에 직접 구현했다. 구글과 무관한 순수 함수라 tests/push.html에서 브라우저 암호 기능과 맞춰본다.
  *
- * 스크립트 속성: VAPID_KEY(서명용 비밀키, 처음 켤 때 만듦), PUSH_SUBS(알림을 켠 기기 목록)
+ * 스크립트 속성: VAPID_KEY(서명용 비밀키, 처음 켤 때 만듦), PUSH_SUBS(알림을 켠 기기 목록), PUSH_QUEUE(곧 보낼 알림 id)
  */
 var WebPush = (function () {
   // Apps Script는 1n 같은 표기를 읽지 못해서 BigInt()로 만들어 둠
@@ -91,15 +91,41 @@ function sendOne_(s, title, body, id) {
 }
 
 const PAIR_WAIT = 15000;
-/** 방금 저장한 알림을 분류해서 폰에 알림. 여기서 실패해도 저장은 이미 끝난 뒤 */
+const queue_ = q => JSON.parse(prop_('PUSH_QUEUE', q && JSON.stringify(q)) || '[]');
+const timers_ = () => ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'sendLater');
+
+/** 방금 저장한 알림을 폰에 알림. 여기서 실패해도 저장은 이미 끝난 뒤.
+ *  은행 입출금은 상대 은행 알림이 뒤따라와 '내 계좌끼리'로 밝혀질 수 있어 나중에 보냄. 아이폰은 응답을 받아야
+ *  다음 단축어를 돌리므로 여기서 기다리면 뒤 알림도 못 옴 → 줄만 세워 두고 바로 응답, 보내는 건 예약 실행(sendLater) */
 function pushFor_(n) {
   if (!subs_().length) return;
-  // 이체는 상대 은행 알림이 뒤따라와 '내 계좌끼리'로 밝혀질 수 있어 기다림 (실제로 3~4초 차이로 옴. 저장은 이미 끝난 뒤라 늦어지는 건 푸시뿐)
-  const e = Core.parse(n); if (e.type === 'bank' && ['move', 'pay'].includes(e.kind)) { Utilities.sleep(PAIR_WAIT); SpreadsheetApp.flush(); } // flush: 기다리는 사이 들어온 줄까지 새로 읽기
-  const all = readAll_(300), feed = all.assets.flatMap(a => a.feed || []);
-  const r = Core.reply(Core.build(all.raws, all.rules, all.decisions, [], [], feed), n.id);
-  if (!r.show) return;
-  const gone = [];
-  subs_().forEach(s => { const c = sendOne_(s, r.show, r.ask ? '눌러서 분류를 골라주세요' : r.sub, n.id); if (c === 404 || c === 410) gone.push(s.endpoint); });
+  const e = Core.parse(n); if (e.type !== 'bank' || !['move', 'pay'].includes(e.kind)) return pushNow_([n.id]);
+  const now = Date.now();
+  locked_(() => {
+    const q = queue_(), stuck = q.some(x => now - x.t > 5 * 60000); // 예약이 실패해 남은 것
+    queue_(q.concat({ id: n.id, t: now }));
+    const old = timers_(); if (old.length && !stuck) return;
+    old.forEach(t => ScriptApp.deleteTrigger(t));
+    ScriptApp.newTrigger('sendLater').timeBased().after(PAIR_WAIT).create();
+  });
+}
+
+/** 예약 실행: 받은 지 15초가 지난 것부터 보내고, 줄이 빌 때까지 반복 */
+function sendLater() {
+  locked_(() => timers_().forEach(t => ScriptApp.deleteTrigger(t)));
+  for (let i = 0; i < 10; i++) {
+    const ready = locked_(() => { const now = Date.now(), q = queue_(), r = q.filter(x => now - x.t >= PAIR_WAIT); if (r.length) queue_(q.filter(x => !r.includes(x))); return r; });
+    if (ready.length) pushNow_(ready.map(x => x.id));
+    const left = queue_(); if (!left.length) return;
+    Utilities.sleep(Math.max(1000, PAIR_WAIT - (Date.now() - left[0].t)));
+  }
+}
+
+function pushNow_(ids) {
+  const all = readAll_(300), book = Core.build(all.raws, all.rules, all.decisions, [], [], all.assets.flatMap(a => a.feed || [])), gone = [];
+  ids.forEach(id => {
+    const r = Core.reply(book, id); if (!r.show) return;
+    subs_().forEach(s => { try { const c = sendOne_(s, r.show, r.ask ? '눌러서 분류를 골라주세요' : r.sub, id); if (c === 404 || c === 410) gone.push(s.endpoint); } catch (err) { console.log('푸시 실패: ' + err.message); } });
+  });
   if (gone.length) prop_('PUSH_SUBS', JSON.stringify(subs_().filter(s => !gone.includes(s.endpoint)))); // 앱을 지운 기기
 }
