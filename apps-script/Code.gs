@@ -176,7 +176,8 @@ function sheet_(k) {
   }
   return sh;
 }
-function locked_(fn) { const l = LockService.getScriptLock(); l.waitLock(15000); try { return fn(); } finally { l.releaseLock(); } }
+/** 잠금을 풀기 전에 시트에 바로 반영. 안 그러면 동시에 도는 다른 요청이 방금 쓴 줄을 못 볼 수 있음 */
+function locked_(fn) { const l = LockService.getScriptLock(); l.waitLock(15000); try { const v = fn(); SpreadsheetApp.flush(); return v; } finally { l.releaseLock(); } }
 function uid_() { return Utilities.getUuid().replace(/-/g, ''); }
 function hash_(s) {
   return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s, Utilities.Charset.UTF_8).slice(0, 16).map(b => ('0' + (b & 255).toString(16)).slice(-2)).join('');

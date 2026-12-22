@@ -9,7 +9,7 @@ class Sheet {
     clearContent() { s.r.splice(r - 1, h); return o; }, getValues() { return Array.from({ length: h }, (_, i) => Array.from({ length: w }, (_, j) => s.r[r - 1 + i][c - 1 + j])); } }; return o; }
 }
 var console = { log() {} };
-var SpreadsheetApp = { getActive: () => ({ getSheetByName: n => sheets[n] || null, insertSheet: n => (sheets[n] = new Sheet()) }) };
+var SpreadsheetApp = { flush() {}, getActive: () => ({ getSheetByName: n => sheets[n] || null, insertSheet: n => (sheets[n] = new Sheet()) }) };
 var PropertiesService = { getScriptProperties: () => ({ getProperty: k => props[k] || null, setProperty: (k, v) => { props[k] = v; } }) };
 var CacheService = { getScriptCache: () => ({ get: k => cache[k] || null, put: (k, v) => { cache[k] = v; }, remove: k => { delete cache[k]; } }) };
 var LockService = { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) };
@@ -66,6 +66,13 @@ ok('결제마다 한 번, 재전송은 조용히', said.length === 2); ok('분�
 ok('애매하면 고르라고 함', said[1].notification.title === '18,900원 · 쿠팡' && /눌러서/.test(said[1].notification.body) && /\?ask=[0-9a-f]{32}$/.test(said[1].notification.navigate));
 ok('단축어에는 내용을 돌려주지 않음', JSON.stringify(r1) === '{"ok":true,"result":"저장했습니다"}');
 ok('보내는 형식', sent[0][1].headers['Content-Encoding'] === 'aes128gcm' && /^vapid t=.+\..+\..+, k=/.test(sent[0][1].headers.Authorization) && sent[0][1].payload.every(b => b >= -128 && b < 128));
+{ // 출금 푸시를 기다리는 사이에 입금 알림이 도착
+  const say = (at, title, body) => post({ action: 'notify', token, app: 'auto', title, body, at }), out = '홍*동님 12/03 13:30 123456-**-***789 토스홍길동 오픈뱅킹출금 100 잔액499,780';
+  let waited = 0; const wait = Utilities.sleep; Utilities.sleep = ms => { if (!waited) { waited = ms; say('2026-12-03T13:30:04+09:00', '', '입금 100원 홍길동  잔액 640,000원\n12/03 13:30 163-******-12345'); } };
+  said.length = 0; say('2026-12-03T13:30:00+09:00', '출금 100원', out);
+  ok('입금이 뒤따라오면 지출 아님 한 번만', waited >= 10000 && said.length === 1 && said[0].notification.title === '100원 · 지출 아님');
+  said.length = 0; say('2026-12-03T13:50:00+09:00', '출금 100원', out.replace('13:30', '13:50')); ok('짝이 없으면 물음', said.length === 1 && /눌러서/.test(said[0].notification.body)); Utilities.sleep = wait;
+}
 UrlFetchApp.fetch = () => { throw new Error('x'); }; ok('푸시가 실패해도 저장은 됨', pay('2026-12-03T14:00:00+09:00', '체크카드 결제 1,000원', '김밥천국').ok); UrlFetchApp.fetch = () => ({ getResponseCode: () => 410 });
 pay('2026-12-03T15:00:00+09:00', '체크카드 결제 1,000원', '김밥천국'); ok('앱을 지운 기기는 빼기', props.PUSH_SUBS === '[]');
 for (let i = 0; i < 5; i++) post({ action: 'get', pin: 'x' }); ok('5번 틀리면 잠금', /잠겼/.test(post({ action: 'get', pin: '123456' }).error));

@@ -90,11 +90,12 @@ function sendOne_(s, title, body, id) {
   return res.getResponseCode();
 }
 
+const PAIR_WAIT = 15000;
 /** 방금 저장한 알림을 분류해서 폰에 알림. 여기서 실패해도 저장은 이미 끝난 뒤 */
 function pushFor_(n) {
   if (!subs_().length) return;
-  // 이체는 상대 은행 알림이 뒤따라와 '내 계좌끼리'로 밝혀질 수 있어 잠깐 기다림
-  const e = Core.parse(n); if (e.type === 'bank' && ['move', 'pay'].includes(e.kind)) Utilities.sleep(4000);
+  // 이체는 상대 은행 알림이 뒤따라와 '내 계좌끼리'로 밝혀질 수 있어 기다림 (실제로 3~4초 차이로 옴. 저장은 이미 끝난 뒤라 늦어지는 건 푸시뿐)
+  const e = Core.parse(n); if (e.type === 'bank' && ['move', 'pay'].includes(e.kind)) { Utilities.sleep(PAIR_WAIT); SpreadsheetApp.flush(); } // flush: 기다리는 사이 들어온 줄까지 새로 읽기
   const all = readAll_(300), feed = all.assets.flatMap(a => a.feed || []);
   const r = Core.reply(Core.build(all.raws, all.rules, all.decisions, [], [], feed), n.id);
   if (!r.show) return;
