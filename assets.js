@@ -133,13 +133,18 @@
    * 은행은 알림에 찍힌 잔액을 쓰고, 모든 은행을 알기 전은 가져온 내역으로 거꾸로 되짚는다. 카드가 어느 통장에서 빠지는지는
    * 내역에 없으므로 은행·카드·페이를 한 덩어리로 센다(통장 사이를 오간 돈은 서로 지워짐).
    */
-  function daily(r, B, raws, own, old, sec, today) {
+  function daily(r, B, raws, own, old, sec, today, logs) {
+    // 카카오페이가 결제하면서 저절로 충전한 돈: 은행 출금과 페이 결제가 둘 다 적혀 있으므로 출금 쪽을 뺌 (지갑에 충전 줄이 따로 있으면 서로 지워지니 둠)
+    const pay = x => C.KAKAO.test(x.p || ''), twice = new Set(old.filter(x => x.a < 0 && !pay(x) && C.KAKAO.test(x.n) && !old.some(y => pay(y) && y.a === -x.a && Math.abs(new Date(y.at) - new Date(x.at)) <= 3 * MIN)));
     const last = (log, t) => (log.filter(x => x.t <= t).pop() || log[0]).v, known = Math.max(0, ...B.map(b => b.log[0].t)), base = B.reduce((s, b) => s + last(b.log, known), 0);
-    const rows = old.filter(x => x.p !== RESERVE && !/적금|청약/.test(x.p || '')).map(x => ({ t: +new Date(x.at), a: x.a })), n = rows.length;
+    const rows = old.filter(x => x.b == null && !twice.has(x) && x.p !== RESERVE && !/적금|청약/.test(x.p || '')).map(x => ({ t: +new Date(x.at), a: x.a })), n = rows.length;
     // 파일을 받은 뒤 잔액을 처음 알기까지의 빈틈은 은행 알림의 금액으로 채움. 파일에도 있는 거래는 한 번만
     raws.map(C.parse).filter(e => e.type === 'bank' && e.amount && ['pay', 'move', 'cancel'].includes(e.kind)).forEach(e => { const t = +new Date(e.at), a = e.dir === 'in' ? e.amount : -e.amount; if (!rows.slice(0, n).some(x => x.a === a && Math.abs(x.t - t) <= 5 * MIN)) rows.push({ t, a }); });
-    const cash = t => t >= known ? B.reduce((s, b) => s + last(b.log, t), 0) : base - rows.reduce((s, x) => s + (x.t > t && x.t <= known + MIN ? x.a : 0), 0);
-    const from = !B.length ? (r.days[0] || {}).d : C.kst(Math.min(known, ...rows.map(x => x.t))).date; if (!from) return [];
+    const back = t => t >= known ? B.reduce((s, b) => s + last(b.log, t), 0) : base - rows.reduce((s, x) => s + (x.t > t && x.t <= known + MIN ? x.a : 0), 0);
+    // 은행에서 받은 내역이 있는 때는 실제 잔액. 그 끝과 지금 사이에 남는 차이는 기간에 고르게 나눔 (그 사이 내역도 받으면 사라짐)
+    const L = Object.values(logs), real = t => L.reduce((s, l) => s + (t < l[0].t ? l[0].v - l[0].a : last(l, t)), 0), A = Math.min(...L.map(l => l[l.length - 1].t)), gap = L.length && known > A ? back(A) - real(A) : 0;
+    const cash = t => !L.length || t >= known ? back(t) : t <= A ? real(t) : back(t) - gap * (known - t) / (known - A);
+    const from = !B.length ? (r.days[0] || {}).d : C.kst(Math.min(known, ...rows.map(x => x.t), ...L.map(l => l[0].t))).date; if (!from) return [];
     const gone = closed(old, own, sec ? flows(sec) : []), mine = own.map(o => { const h = feeds(o, raws, old); return t => { const v = ownAt(o, h, t); return o.group === 'debt' ? -Math.abs(v) : Math.max(0, v); }; });
     const add = (o, skip) => Object.keys(o).reduce((s, k) => s + (k === skip ? 0 : o[k]), 0), out = []; let j = 0;
     for (let T = Date.parse(from); T <= Date.parse(today); T += 864e5) {
@@ -155,7 +160,7 @@
 
   /** 전부 합치기. sec은 fromSheet 결과(없으면 null), own은 직접 적은 자산 */
   function build(sec, raws, own, today, old) {
-    const r = replay(sec || { moves: [], ticks: {}, px: {} }, today), B = banks(raws), accounts = [], hold = {};
+    const { rows, logs } = C.tidyOld(old), r = replay(sec || { moves: [], ticks: {}, px: {} }, today), B = banks(raws), accounts = [], hold = {};
     Object.entries(r.accts).forEach(([k, a]) => {
       const st = r.stock(a), money = a.krw + a.usd * r.fx;
       accounts.push({ id: k, name: k, group: k === RESERVE ? 'reserve' : 'invest', value: st + money, stock: st, cash: money, put: a.put, at: a.at });
@@ -163,14 +168,14 @@
       Object.entries(a.hold).forEach(([c, q]) => { hold[c] = (hold[c] || 0) + q * (r.last[c] || 0) * ((sec.ticks[c] || {}).ccy === 'USD' ? r.fx : 1); });
     });
     B.forEach(b => accounts.push({ id: b.id, name: b.name, group: 'bank', value: b.value, sub: b.acct, at: C.kst(b.at).date }));
-    (own || []).forEach(o => { const h = feeds(o, raws, old || []), after = h.filter(x => x.t > +new Date(o.since)), g = { value: ownAt(o, h, Infinity), n: after.length, last: after.length && after[after.length - 1].at }; accounts.push({ id: o.id, name: o.name, group: GROUPS[o.group] ? o.group : 'save', value: o.group === 'debt' ? -Math.abs(g.value) : g.value, at: g.last ? C.kst(g.last).date : o.at, own: true, auto: !!(o.feed && o.feed.length), n: g.n }); });
+    (own || []).forEach(o => { const h = feeds(o, raws, rows), after = h.filter(x => x.t > +new Date(o.since)), g = { value: ownAt(o, h, Infinity), n: after.length, last: after.length && after[after.length - 1].at }; accounts.push({ id: o.id, name: o.name, group: GROUPS[o.group] ? o.group : 'save', value: o.group === 'debt' ? -Math.abs(g.value) : g.value, at: g.last ? C.kst(g.last).date : o.at, own: true, auto: !!(o.feed && o.feed.length), n: g.n }); });
     const total = accounts.reduce((s, a) => s + a.value, 0);
     const groups = Object.entries(GROUPS).map(([key, [name, icon]]) => { const l = accounts.filter(a => a.group === key).sort((a, b) => b.value - a.value); return { key, name, icon, list: l, total: l.reduce((s, a) => s + a.value, 0) }; }).filter(g => g.list.length);
     const inv = accounts.filter(a => a.group === 'invest' && !a.own), idle = inv.reduce((s, a) => s + a.cash, 0);
     const holdings = Object.entries(hold).map(([code, value]) => ({ code, name: (sec.ticks[code] || {}).name || code, value })).concat(idle >= 1 ? [{ code: '', name: '투자 대기 현금', value: idle }] : []).sort((a, b) => b.value - a.value);
     // 날짜별: 투자·비상금은 첫 거래부터, 전체는 가져온 내역의 첫날부터
     const add = (o, f) => Object.entries(o).filter(([k]) => f(k)).reduce((s, [, v]) => s + v, 0), isInv = k => k !== RESERVE;
-    const series = { invest: r.days.filter(x => Object.keys(x.v).some(isInv)).map(x => ({ d: x.d, v: add(x.v, isInv), put: add(x.put, isInv) })), reserve: r.days.filter(x => RESERVE in x.v).map(x => ({ d: x.d, v: x.v[RESERVE] })), all: daily(r, B, raws, own || [], old || [], sec, today) };
+    const series = { invest: r.days.filter(x => Object.keys(x.v).some(isInv)).map(x => ({ d: x.d, v: add(x.v, isInv), put: add(x.put, isInv) })), reserve: r.days.filter(x => RESERVE in x.v).map(x => ({ d: x.d, v: x.v[RESERVE] })), all: daily(r, B, raws, own || [], rows, sec, today, logs) };
     return { total, accounts, groups, holdings, series, asof: r.asof || '', put: inv.reduce((s, a) => s + a.put, 0), invest: inv.reduce((s, a) => s + a.value, 0) };
   }
 

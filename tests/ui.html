@@ -34,6 +34,12 @@
   meal.click(); await wait(350); $('[data-link]').click(); await wait(350); const p72 = $('[data-pick][data-amt="72000"]'); ok('받은 돈 후보', !!p72); p72.click(); ok('고르면 내 몫 계산', /24,000/.test($('#got').textContent)); $('[data-act=saveLink]').click(); await wait(700);
   const linked = () => [...document.querySelectorAll('.it')].find(b => /수원갈비/.test(b.textContent) && /전체 96,000/.test(b.textContent)); ok('내 몫만 지출', linked() && /24,000/.test(linked().textContent)); if ($('#dlg').open) { $('.x').click(); await wait(500); }
   linked().click(); await wait(350); $('[data-link]').click(); await wait(350); $('[data-pick][data-amt="72000"]').click(); $('[data-act=saveLink]').click(); await wait(700); ok('연결 풀기', !linked()); if ($('#dlg').open) { $('.x').click(); await wait(500); }
+  // 정산 완료: 이은 돈이 목록에서 사라지고, 다시 열 수 있음
+  const m2 = [...document.querySelectorAll('.it')].find(b => /수원갈비/.test(b.textContent) && /96,000/.test(b.textContent)); m2.click(); await wait(350); $('[data-link]').click(); await wait(350); $('[data-pick][data-amt="72000"]').click(); $('[data-act=doneLink]').click(); await wait(700); if ($('#dlg').open) { $('.x').click(); await wait(500); }
+  linked().click(); await wait(350); ok('정산 완료 표시', /정산 완료/.test($('[data-link]').textContent)); $('[data-link]').click(); await wait(350); ok('다시 열기 버튼', !!$('[data-act=reopen]')); $('[data-act=reopen]').click(); await wait(600); if ($('#dlg').open) { $('.x').click(); await wait(500); }
+  // 받은 돈: 이름과 종류를 바꿀 수 있음
+  const inn = [...document.querySelectorAll('.it')].find(b => /\+72,000/.test(b.textContent)); inn.click(); await wait(350); $('[data-inkind=income]').click(); ok('수입이면 결제 목록을 숨김', $('#fPays').hidden); $('#fName').value = '세금 환급'; $('[data-act=saveIn]').click(); await wait(700); if ($('#dlg').open) { $('.x').click(); await wait(500); }
+  ok('받은 돈 이름과 분류', [...document.querySelectorAll('.it')].some(b => /세금 환급/.test(b.textContent) && /수입/.test(b.textContent)) && !linked());
   for (const t of ['report', 'assets', 'home']) { $(`#tabs>button[data-k=${t}]`).click(); await wait(500); ok('탭 ' + t, document.body.dataset.tab === t && document.documentElement.scrollWidth <= innerWidth); }
   restore(); window.result = out; document.title = out.some(x => x.startsWith('FAIL')) ? '실패' : '통과';
 })().catch(e => { window.restore_ && restore_(); window.result = [...(window.log_ || []), 'FAIL ' + e.stack, document.querySelector('#sheet').textContent.slice(0, 200)]; });
