@@ -4,14 +4,20 @@
   const $ = id => document.getElementById(id), C = Core, LG = LiquidGlass, { svg } = Icons;
   const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} } };
   const now = () => Date.now(), today = () => C.kst(now()), calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const S = { api: store.get('abApi') || '', data: { raws: [], rules: [], decisions: {} }, book: null, worth: null, sec: null, secErr: '', waiting: false,
+  const S = { api: store.get('abApi') || '', data: { raws: [], rules: [], decisions: {} }, book: null, worth: null, sec: null, secErr: '', waiting: false, late: false, failed: '', // late: 증권 시트만 아직, failed: 처음 받기에 실패한 까닭
+    sk: Object.fromEntries(['hero', 'strip', 'view'].map(k => [k, $(k).innerHTML])), // index.html에 그려 둔 첫 화면 실루엣
+   
     state: { tab: 'home', ym: today().ym, q: '', cat: '', line: 'all', span: '365', from: '', grow: 'm', weeks: store.get('abWeeks') || '8', nofix: store.get('abNofix') || '', cal: store.get('abCal') || '', open: {} } };
   let pin = store.get('abPin') || ''; S.demo = !S.api; const st = S.state;
 
   // ───────── 서버 ─────────
+  const lost = m => Object.assign(new Error(m), { lost: true }); // 서버에 닿지 못했거나 답을 못 받음
   async function post(body, to = S.api, key = pin) {
-    const r = await fetch(to, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ pin: key, ...body }) });
-    const j = await r.json(); if (!j.ok) throw new Error(j.error || '서버 오류'); return j;
+    const stop = new AbortController(), t = setTimeout(() => stop.abort(), body.action === 'import' ? 120e3 : 45e3); let j;
+    try { const r = await fetch(to, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ pin: key, ...body }), signal: stop.signal }); j = await r.json(); }
+    catch (e) { throw lost(stop.signal.aborted ? '서버 답이 너무 늦어요. 잠시 뒤 다시 해주세요.' : e instanceof SyntaxError ? '서버가 답하지 못했어요. 잠시 뒤 다시 해주세요.' : '인터넷 연결을 확인해 주세요.'); }
+    finally { clearTimeout(t); }
+    if (!j.ok) throw new Error(j.error || '서버 오류'); return j;
   }
   const rebuild = () => { const d = S.data; S.book = C.build(d.raws, d.rules, d.decisions, d.old, S.sec ? Assets.flows(S.sec) : [], d.assets || []); S.worth = Assets.build(S.sec, d.raws, d.assets, today().date, d.old); };
 
@@ -25,10 +31,10 @@
       if (it.type === 'rule' && it.drop) { const i = d.rules.map(r => same(r, it.drop)).lastIndexOf(true); if (i >= 0) d.rules.splice(i, 1); }
       else if (it.type === 'rule') { d.rules = d.rules.filter(r => r.id !== it.id); if (it.value) d.rules.push({ ...it.value, id: it.id || 'tmp' + Math.random().toString(36).slice(2) }); }
       if (it.type === 'asset') { d.assets = (d.assets || []).filter(r => r.id !== it.id); if (it.value) d.assets.push({ ...it.value, id: it.id || 'tmp' + now() }); }
-      if (it.type === 'manual') d.raws.push({ id: 'ab' + now().toString(16).padStart(30, '0'), app: 'manual', at: it.value.at, title: it.value.party, entry: it.value });
+      if (it.type === 'manual') d.raws.push({ id: it.id || S.newId(), app: 'manual', at: it.value.at, title: it.value.party, entry: it.value });
     });
   }
-  function take(d) { safe = JSON.stringify(d); if (!S.demo) store.set('abCache', safe); S.data = d; S.waiting = false; local(queue); rebuild(); }
+  function take(d) { safe = JSON.stringify(d); if (!S.demo) store.set('abCache', safe); S.data = d; S.waiting = false; S.failed = ''; local(queue); rebuild(); }
   function commit(items, msg) {
     const back = items.map(it => it.type === 'decide' ? { type: 'decide', id: it.id, value: S.data.decisions[it.id] || null } : it.type === 'rule' && !it.id && it.value ? { type: 'rule', drop: it.value } : null);
     local(items); rebuild(); render(); if (msg) toast(msg, back.every(Boolean) && msg !== '되돌렸어요' ? () => commit(back, '되돌렸어요') : null);
@@ -46,13 +52,15 @@
   async function save(items, msg, then) {
     if (busy) return; busy = true; turn++; sheets.fail(S.demo ? '' : '저장하고 있어요…');
     try { if (S.demo) { local(items); rebuild(); } else { await sending; take((await post({ action: 'save', items })).data); } render(); then ? then() : sheets.close(); toast(msg || '저장했어요'); }
-    catch (e) { sheets.fail(e.message); } finally { busy = false; }
+    catch (e) { sheets.fail(e.lost ? e.message.replace(/[^.]*다시 해주세요\.$/, '').trim() + ' 적은 내용은 그대로 있으니 다시 저장을 눌러주세요.' : e.message); } finally { busy = false; }
   }
   async function exclusive(body, demo) { if (busy) throw new Error('다른 저장이 끝나면 다시 눌러주세요.'); busy = true; try { if (S.demo) { demo(); rebuild(); } else { await sending; const d = (await post(body)).data; if (!d.old) throw new Error('서버 코드가 예전 버전이에요. Apps Script를 새 버전으로 배포해 주세요.'); take(d); } render(); } finally { busy = false; } }
-  /** 증권 시트는 가계부를 먼저 띄운 뒤 따로 불러옴. 비상금에서 바로 쓴 돈은 가계부 시트에 옮겨 적어 연결이 끊겨도 남게 함 */
-  async function loadAssets() {
+  /** 증권 시트는 가계부와 동시에 따로 불러오고, 늦으면 그 자리만 실루엣. 비상금에서 바로 쓴 돈은 가계부 시트에 옮겨 적어 연결이 끊겨도 남게 함 */
+  const askSheet = () => { S.late = !S.sec && !store.get('abNoSec'); return post({ action: 'assets' }).then(j => ({ raw: j.data }), e => ({ err: e })); };
+  async function loadAssets(asked) {
+    const { raw, err } = await asked, on = !!(raw && raw.trades); S.late = false;
     try {
-      const raw = (await post({ action: 'assets' })).data; S.secErr = ''; S.sec = raw && raw.trades ? Assets.fromSheet(raw) : null; store.set('abSec', raw && raw.trades ? JSON.stringify(raw) : null);
+      if (err) throw err; S.secErr = ''; S.sec = on ? Assets.fromSheet(raw) : null; store.set('abSec', on ? JSON.stringify(raw) : null); store.set('abNoSec', on ? null : '1');
       if (S.sec && !busy) {
         const old = S.data.old || [], have = new Set(old.map(x => x.id)), rows = Assets.spent(Assets.flows(S.sec), S.data.raws, old, now()).filter(x => !have.has(x.id));
         if (rows.length) { busy = true; try { await sending; take((await post({ action: 'import', rows })).data); } finally { busy = false; } }
@@ -61,10 +69,13 @@
     rebuild(); if (!typing()) render();
   }
   const typing = () => document.activeElement && document.activeElement.id === 'q';
-  async function refresh() {
-    if (S.demo || busy || queue.length || sending) return true;
-    const mine = turn; try { const d = (await post({ action: 'get' })).data; if (mine === turn) { take(d); if (!typing()) render(); } } catch (e) { S.waiting = false; toast(/^(Failed to fetch|Load failed)$/.test(e.message) ? '인터넷에 연결되면 새로 불러올게요' : e.message); return false; }
-    loadAssets(); return true;
+  let loading = null; // 받는 동안 또 부르면 같은 것을 기다림
+  function refresh() { return S.demo || busy || queue.length || sending ? Promise.resolve(true) : loading = loading || pull().finally(() => { loading = null; }); }
+  async function pull() {
+    const mine = turn, asked = askSheet(); if (S.failed) { S.failed = ''; S.waiting = true; render(); }
+    try { const d = (await post({ action: 'get' })).data, first = S.waiting; if (mine === turn) { take(d); if (!typing()) render(first ? 'first' : ''); } }
+    catch (e) { if (S.waiting) { S.waiting = false; S.failed = e.message; render(); } else toast(e.lost ? '인터넷에 연결되면 새로 불러올게요' : e.message); S.late = false; return false; }
+    loadAssets(asked); return true;
   }
 
   // ───────── 푸시. 아이폰은 홈 화면에 추가한 앱에서만 되고, 권한은 버튼을 눌렀을 때만 물을 수 있음 ─────────
@@ -84,9 +95,9 @@
     void t.offsetWidth; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(hush, undo ? 4500 : 2400);
   }
   const hush = () => $('toast').classList.remove('on'), dlgOpen = () => $('dlg').open;
-  const V = Views(S); Object.assign(S, { commit, save, toast, push, segs: mountSegs, pushed: () => !!store.get('abPush'),
+  const V = Views(S); Object.assign(S, { newId: () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join(''), commit, save, toast, push, segs: mountSegs, pushed: () => !!store.get('abPush'),
     importRows: rows => exclusive({ action: 'import', rows }, () => { S.data.old = (S.data.old || []).concat(rows); }), importClear: () => exclusive({ action: 'importClear' }, () => { S.data.old = []; }),
-    async connect(u, p) { const d = (await post({ action: 'get' }, u, p)).data; S.api = u; pin = p; S.demo = false; store.set('abApi', u); store.set('abPin', p); S.sec = null; take(d); render(); loadAssets(); } });
+    async connect(u, p) { const d = (await post({ action: 'get' }, u, p)).data; S.api = u; pin = p; S.demo = false; store.set('abApi', u); store.set('abPin', p); S.sec = null; store.set('abNoSec', null); const asked = askSheet(); take(d); render('first'); loadAssets(asked); } });
   const sheets = S.sheets = Sheets(S, V);
 
   // 버튼 묶음은 화면을 다시 그려도 같은 요소를 다시 꽂아야 유리 상자가 미끄러짐
@@ -107,12 +118,13 @@
       : `${st.tab === 'assets' ? '<h1 class="title">자산</h1>' : `<button type="button" class="gb" id="btnMonth" data-act="months" aria-haspopup="menu" aria-expanded="false">${V.monthName(st.ym)}${svg('down')}</button>`}<span class="peek" id="mini" aria-hidden="true"></span><span class="acts"><button type="button" class="gb sq" ${st.tab === 'assets' ? 'data-own="" aria-label="자산 직접 추가"' : 'data-act="add" aria-label="직접 적기"'}>${svg('plus')}</button><button type="button" class="gb sq" data-act="settings" aria-label="설정">${svg('more')}</button></span>`;
   }
   function render(fresh) {
-    const p = V.pages[st.tab], y = scrollY; document.body.dataset.tab = st.tab; document.body.classList.toggle('calendar', st.tab === 'home' && !!st.cal);
+    const p = V.page(st.tab), y = scrollY; if (!fresh) document.body.classList.remove('first'); document.body.dataset.tab = st.tab; document.body.classList.toggle('calendar', st.tab === 'home' && !!st.cal);
     renderTop(); $('hero').innerHTML = p.hero(); if (!(st.tab === 'find' && $('strip').dataset.tab === 'find' && !fresh)) { const x = $('strip').querySelector('.chips'); const sx = x ? x.scrollLeft : 0; $('strip').innerHTML = p.strip(); if (x && $('strip').querySelector('.chips')) $('strip').querySelector('.chips').scrollLeft = sx; } $('strip').dataset.tab = st.tab;
     $('view').innerHTML = p.view(); mountSegs($('hero')); mountSegs($('view')); roll(fresh === 'tab');
     LG.tabBar($('tabs'), TABS.map(([k, n, i]) => [k, `${svg(i)}<span>${n}</span>${k === 'home' && V.todo() ? '<em></em>' : ''}`]), st.tab, k => go(k)); $('tabs').setAttribute('aria-label', '화면'); $('orb').setAttribute('aria-pressed', st.tab === 'find');
     if ($('mini')) { const t = $('total'); $('mini').textContent = t ? Number(t.dataset.v).toLocaleString() + '원' : ''; }
-    if (fresh) { document.body.classList.remove('enter'); void document.body.offsetWidth; document.body.classList.add('enter'); } else scrollTo(0, y);
+    if (fresh) { const c = fresh === 'first' ? 'first' : 'enter'; document.body.classList.remove('enter', 'first'); void document.body.offsetWidth; document.body.classList.add(c); } else scrollTo(0, y);
+    if (!S.waiting && !S.failed) store.set('abTodo', V.todo() ? '1' : null); // 다음에 켤 때 실루엣이 자리를 맞춤
     measure();
   }
   /** 큰 숫자는 깜빡이지 않고 이전 값에서 굴러감 */
@@ -155,14 +167,16 @@
 
   // 달 메뉴: 누른 버튼에서 자라남
   const menu = $('menu');
-  function months() { if (!menu.hidden) return hideMenu(); const b = $('btnMonth'), r = b.getBoundingClientRect(); menu.innerHTML = V.months(); menu.hidden = false; menu.style.left = Math.max(10, r.left - 4) + 'px'; menu.style.top = r.top - 4 + 'px'; b.setAttribute('aria-expanded', 'true'); const c = menu.querySelector('[aria-checked="true"]'); if (c) { menu.scrollTop = c.offsetTop - 90; c.focus({ preventScroll: true }); } if (!calm()) menu.animate([{ opacity: 0, transform: 'scale(.4,.2)' }, { opacity: 1, transform: 'none' }], { duration: 380, easing: 'cubic-bezier(.25,1.25,.4,1)' }); }
-  function hideMenu() { if (menu.hidden) return; const b = $('btnMonth'); if (b) b.setAttribute('aria-expanded', 'false'); if (calm()) { menu.hidden = true; return; } menu.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(.6,.4)' }], { duration: 160, easing: 'ease-in' }).onfinish = () => { menu.hidden = true; }; }
+  function months() { if (!menu.hidden) return hideMenu(); const b = $('btnMonth'), r = b.getBoundingClientRect(); menu.innerHTML = V.months(); menu.hidden = $('scrim').hidden = false; menu.style.left = Math.max(10, r.left - 4) + 'px'; menu.style.top = r.top - 4 + 'px'; b.setAttribute('aria-expanded', 'true'); const c = menu.querySelector('[aria-checked="true"]'); if (c) { menu.scrollTop = c.offsetTop - 90; c.focus({ preventScroll: true }); } if (!calm()) menu.animate([{ opacity: 0, transform: 'scale(.4,.2)' }, { opacity: 1, transform: 'none' }], { duration: 380, easing: 'cubic-bezier(.25,1.25,.4,1)' }); }
+  function hideMenu() { if (menu.hidden) return; $('scrim').hidden = true; const b = $('btnMonth'); if (b) b.setAttribute('aria-expanded', 'false'); if (calm()) { menu.hidden = true; return; } menu.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(.6,.4)' }], { duration: 160, easing: 'ease-in' }).onfinish = () => { menu.hidden = true; }; }
   addEventListener('keydown', ev => { if (ev.key === 'Escape') hideMenu(); });
+  // 메뉴 뒤의 투명한 막: 바깥을 누르면 닫기만 함. 아이폰은 빈 곳의 click이 안 올 때가 있어 touchend로 받음
+  $('scrim').addEventListener('touchend', ev => { ev.preventDefault(); hideMenu(); }); $('scrim').addEventListener('click', hideMenu); $('scrim').addEventListener('wheel', hideMenu, { passive: true });
 
   // 누른 자리에서 빛이 번짐
   addEventListener('pointerdown', ev => { const b = ev.target.closest && ev.target.closest('.gb,.orb,.primary,.go'); if (b) { const r = b.getBoundingClientRect(); b.style.setProperty('--x', ev.clientX - r.left + 'px'); b.style.setProperty('--y', ev.clientY - r.top + 'px'); } }, { passive: true });
 
-  const acts = { ...sheets.acts, months, toggleCal() { st.cal = st.cal ? '' : '1'; store.set('abCal', st.cal || null); LG.smoothHeight($('strip'), () => render()); setTimeout(measure, 450); }, leaveFind() { st.q = st.cat = ''; go(last); }, disconnect() { ['abApi', 'abPin', 'abCache', 'abSec'].forEach(k => store.set(k, null)); location.reload(); } };
+  const acts = { ...sheets.acts, months, retry: () => refresh(), toggleCal() { st.cal = st.cal ? '' : '1'; store.set('abCal', st.cal || null); LG.smoothHeight($('strip'), () => render()); setTimeout(measure, 450); }, leaveFind() { st.q = st.cat = ''; go(last); }, disconnect() { ['abApi', 'abPin', 'abCache', 'abSec', 'abNoSec', 'abTodo'].forEach(k => store.set(k, null)); location.reload(); } };
   function findBy(q, cat) { sheets.close(); st.q = q; st.cat = cat || ''; if (st.tab === 'find') { top.key = ''; render('tab'); } else go('find'); }
   document.addEventListener('click', ev => {
     const b = ev.target.closest('button'); if (!menu.hidden && !(b && (b.id === 'btnMonth' || menu.contains(b)))) { hideMenu(); if (!b || !b.closest('.dock')) return; }
@@ -180,12 +194,16 @@
     if (d.own != null) return sheets.own(d.own);
     if (acts[d.act]) acts[d.act]();
   });
-  document.addEventListener('input', ev => { if (ev.target.id === 'q') { st.q = ev.target.value; $('view').innerHTML = V.pages.find.view(); scrollTo(0, 0); } });
+  document.addEventListener('input', ev => { if (ev.target.id === 'q') { st.q = ev.target.value; $('view').innerHTML = V.page('find').view(); scrollTo(0, 0); } });
   document.addEventListener('keydown', ev => { if (ev.target.id === 'q' && ev.key === 'Enter') ev.target.blur(); });
-  document.addEventListener('pointermove', chart); document.addEventListener('pointerdown', chart);
+  // 그래프의 값: 마우스는 올리면, 손가락은 옆으로 문지르거나 가만히 누르면. 스크롤하거나 손을 떼면 사라짐
+  let press = null; const unchart = () => { press = null; clearTimeout(hold); if ($('tip')) { $('tip').hidden = true; $('cross').setAttribute('d', ''); } }; let hold = 0;
+  document.addEventListener('pointerdown', ev => { unchart(); if (ev.pointerType === 'mouse') return chart(ev); if ($('chart') && $('chart').contains(ev.target)) { press = { x: ev.clientX, on: false }; hold = setTimeout(() => { if (press) { press.on = true; chart(ev); } }, 140); } });
+  document.addEventListener('pointermove', ev => { if (ev.pointerType === 'mouse') return chart(ev); if (press && (press.on || Math.abs(ev.clientX - press.x) > 6)) { press.on = true; chart(ev); } });
+  document.addEventListener('pointerup', ev => { if (ev.pointerType !== 'mouse') unchart(); }); document.addEventListener('pointercancel', unchart); addEventListener('scroll', () => { if (press || ($('tip') && !$('tip').hidden)) unchart(); }, { passive: true });
   function chart(ev) {
     const p = $('chart'), h = V.hover(); if (!p || !h) return; const tip = $('tip'), cross = $('cross');
-    if (!p.contains(ev.target)) { if (!tip.hidden) { tip.hidden = true; cross.setAttribute('d', ''); } return; }
+    if (!press && !p.contains(ev.target)) return unchart();
     const r = p.getBoundingClientRect(), i = Math.max(0, Math.min(h.n - 1, Math.round((ev.clientX - r.left) / r.width * (h.n - 1)))), x = i / Math.max(1, h.n - 1);
     cross.setAttribute('d', `M${x * 600},0V157`); tip.hidden = false; tip.innerHTML = h.tip(i); const w = tip.offsetWidth / 2; tip.style.left = Math.max(w, Math.min(r.width - w, x * r.width)) + 'px';
   }
@@ -200,10 +218,10 @@
 
   // ───────── 시작 ─────────
   const ask = new URLSearchParams(location.search).get('ask'); if (ask) history.replaceState(null, '', location.pathname); // 푸시를 눌러서 열림
-  if (S.demo) { S.data = demoData(now()); S.sec = Assets.fromSheet(S.data.sheet); rebuild(); render('tab'); }
+  if (S.demo) { S.data = demoData(now()); S.sec = Assets.fromSheet(S.data.sheet); rebuild(); render('first'); }
   else {
     try { const c = store.get('abCache'), a = store.get('abSec'); if (a) S.sec = Assets.fromSheet(JSON.parse(a)); if (c) { safe = c; S.data = JSON.parse(c); } else S.waiting = true; rebuild(); } catch (e) { S.sec = null; S.data = { raws: [], rules: [], decisions: {} }; S.waiting = true; rebuild(); } // 지난번에 본 것을 먼저 보여줌
-    render('tab'); if (ask && !V.find(ask)) toast('방금 온 결제를 불러오고 있어요'); if (!ask || !V.find(ask)) await refresh(); else refresh();
+    render(S.waiting ? '' : 'first'); if (ask && !V.find(ask)) toast('방금 온 결제를 불러오고 있어요'); if (!ask || !V.find(ask)) await refresh(); else refresh();
   }
   if (ask) sheets.quick(ask);
 })();

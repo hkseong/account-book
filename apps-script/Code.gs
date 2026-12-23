@@ -9,7 +9,7 @@
  * 쓰기 권한은 이 시트 하나로만 제한한다. 다른 시트는 Assets.gs가 읽기만 한다 (appsscript.json).
  * @OnlyCurrentDoc
  */
-const CODE_VERSION = '4';
+const CODE_VERSION = '5';
 const SHEETS = {
   noti: ['알림', ['id', '받은시각', '앱', '미리보기', '원본(JSON)']],
   rule: ['규칙', ['id', '원본(JSON)']],
@@ -73,10 +73,11 @@ function notify_(req) {
   return out;
 }
 
-function append_(sh, n) {
+function append_(sh, n) { sh.appendRow(line_(n)); }
+function line_(n) {
   const local = Utilities.formatDate(new Date(n.at), 'Asia/Seoul', 'yyyy-MM-dd HH:mm:ss');
   // 미리보기는 '['로 시작해서 =, + 로 시작하는 알림 내용이 수식으로 실행되지 않음
-  sh.appendRow([n.id, local, n.app, '[' + n.app + '] ' + [n.title, n.subtitle, n.body].filter(Boolean).join(' / '), JSON.stringify(n)]);
+  return [n.id, local, n.app, '[' + n.app + '] ' + [n.title, n.subtitle, n.body].filter(Boolean).join(' / '), JSON.stringify(n)];
 }
 
 /** 화면에서 오는 요청. 모두 PIN 필요. items에 여러 변경을 담아 한 번에 처리 */
@@ -127,8 +128,14 @@ function change_(it) {
   } else if (it.type === 'manual') {
     const v = it.value || {}, at = new Date(v.at), party = String(v.party || '').slice(0, 100);
     if (!(+v.amount > 0) || isNaN(at)) throw new Error('금액과 날짜를 확인하세요.');
-    append_(sheet_('noti'), { id: uid_(), app: 'manual', at: at.toISOString(), title: party, subtitle: '', body: '',
-      entry: { dir: v.dir === 'in' ? 'in' : 'out', amount: +v.amount, party, category: String(v.category || '').slice(0, 30) } });
+    // 화면이 정한 id. 저장은 됐는데 답이 끊겨 다시 보내면 새 줄 대신 그 줄을 고쳐 씀
+    if (id && !/^[0-9a-f]{32}$/.test(id)) throw new Error('내역 id가 잘못됐습니다.');
+    const n = { id: id || uid_(), app: 'manual', at: at.toISOString(), title: party, subtitle: '', body: '',
+      entry: { dir: v.dir === 'in' ? 'in' : 'out', amount: +v.amount, party, category: String(v.category || '').slice(0, 30) } };
+    const sh = sheet_('noti'), last = sh.getLastRow(), from = Math.max(2, last - 499), at0 = !id || last < 2 ? -1 : sh.getRange(from, 1, last - from + 1, 1).getValues().findIndex(r => r[0] === id);
+    if (at0 < 0) append_(sh, n);
+    else if (sh.getRange(from + at0, 3).getValues()[0][0] === 'manual') sh.getRange(from + at0, 1, 1, 5).setValues([line_(n)]);
+    else throw new Error('내역 id가 겹칩니다.');
   } else throw new Error('알 수 없는 요청: ' + it.type);
 }
 

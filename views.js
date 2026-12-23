@@ -9,8 +9,10 @@ window.Views = S => {
   const monthName = ym => `${ym.slice(0, 4) === today().ym.slice(0, 4) ? '' : ym.slice(0, 4) + '년 '}${+ym.slice(5)}월`;
   /** 막대 밑의 짧은 달 이름. 올해가 아니면 '25.7' */
   const tiny = ym => ym.slice(0, 4) === today().ym.slice(0, 4) ? `${+ym.slice(5)}월` : `${ym.slice(2, 4)}.${+ym.slice(5)}`;
-  const short = n => { const a = Math.abs(n), s = n < 0 ? '−' : ''; return s + (a >= 1e4 ? (a / 1e4).toFixed(a >= 1e5 ? 0 : 1).replace(/\.0$/, '') + '만' : a >= 1e3 ? (a / 1e3).toFixed(1).replace(/\.0$/, '') + '천' : a); };
+  const short = n => { const a = Math.abs(n), s = n < 0 ? '−' : ''; return s + (a >= 1e8 ? (a / 1e8).toFixed(a >= 1e10 ? 0 : 1).replace(/\.0$/, '') + '억' : a >= 1e4 ? (a / 1e4).toFixed(a >= 1e5 ? 0 : 1).replace(/\.0$/, '') + '만' : a >= 1e3 ? (a / 1e3).toFixed(1).replace(/\.0$/, '') + '천' : a); };
   const big = n => `${n < 0 ? '−' : ''}<span id="total" data-v="${Math.abs(Math.round(n))}">${Math.abs(Math.round(n)).toLocaleString()}</span><em>원</em>`;
+  /** 자릿수가 아주 많으면 화면 폭에 맞춰 줄임 */
+  const fitN = n => { const k = Math.round(n).toLocaleString().length; return k > 11 ? ` style="font-size:min(46px,calc((min(100vw,420px) - 2 * var(--side)) / ${(k * .6 + .8).toFixed(1)}))"` : ''; };
   /** 늘면 빨강, 줄면 파랑 */
   const ud = d => d > 0 ? 'up' : d < 0 ? 'down' : '';
   const todo = () => S.book.review.length + S.book.unread.length + S.book.asks.length;
@@ -28,7 +30,7 @@ window.Views = S => {
 
   // ───────── 목록 ─────────
   function item(e) {
-    const ask = e.status === 'review', off = e.hidden, sub = e.move && off ? [e.by === '저축·투자' ? e.by : '계좌 이동', e.note] : off ? ['지출 아님', e.by] : ask ? ['무엇이었는지 알려주세요'] : [e.group ? `${bagOf(e.group).name} 묶음` : '', e.group && e.dir === 'in' ? '' : e.settles ? `${(find(e.settles[0]) || {}).name}에 연결` : e.category || e.by, e.dir === 'in' || e.person ? C.via(e) : '', e.owes > 0 && !e.done ? `받을 돈 ${won(e.owes)}` : '', e.note];
+    const ask = e.status === 'review', off = e.hidden, sub = e.move && off ? [e.by === '저축·투자' ? e.by : '계좌 이동', e.note] : off ? ['지출 아님', e.by] : ask ? ['무엇이었는지 알려주세요'] : [e.group ? `${bagOf(e.group).name} 묶음` : '', e.group && e.dir === 'in' ? '' : e.settles ? `${(find(e.settles[0]) || {}).name}에 연결` : e.category || e.by, e.dir === 'in' || e.person ? C.via(e) : '', e.owes > 0 && !e.done ? `받을 돈 ${won(e.owes)}` : '', e.back ? `${won(e.back)} 취소됨` : '', e.note];
     const amt = e.cur && !e.amount ? esc(e.cur.code + ' ' + e.cur.amount) : (e.dir === 'in' ? '+' : '') + won(e.dir === 'in' ? e.amount : e.share);
     return `<button type="button" class="it ${off ? 'off' : ''}" data-entry="${e.id}">${tile(off ? '정산' : ask ? '' : e.category)}<span class="tx"><b>${esc(e.name)}</b><small class="${ask && !off ? 'warn' : ''}">${e.fixed && !off ? '<i class="tag">고정비</i>' : ''}${esc(sub.filter(Boolean).join(' · '))}</small></span><span class="am ${e.dir === 'in' && !off ? 'in' : ''}">${amt}${e.share !== e.amount && e.dir === 'out' ? `<small>전체 ${won(e.amount)}</small>` : `<small>${e.time}</small>`}</span></button>`;
   }
@@ -44,10 +46,10 @@ window.Views = S => {
     return { top, at };
   }
   const byDay = l => { const by = new Map(); l.forEach(e => { if (!by.has(e.date)) by.set(e.date, []); by.get(e.date).push(e); }); return [...by]; };
-  /** at: 그날에 놓을 묶음 줄 */
-  const days = (l, at = new Map()) => {
+  /** at: 그날에 놓을 묶음 줄. count: 날짜별 합계에 넣을 줄 */
+  const days = (l, at = new Map(), count = () => true) => {
     const by = new Map(byDay(l)); at.forEach((_, d) => { if (!by.has(d)) by.set(d, []); });
-    return [...by].sort((a, b) => a[0] < b[0] ? 1 : -1).map(([d, a]) => { const g = at.get(d) || [], s = C.sum(C.flow(a)) + g.reduce((t, x) => t + x.v, 0); return `<div class="day" data-d="${d}"><h3>${dayName(d)}</h3><span>${s ? won(s) : ''}</span></div>${g.map(x => x.row).join('')}${a.map(item).join('')}`; }).join('');
+    return [...by].sort((a, b) => a[0] < b[0] ? 1 : -1).map(([d, a]) => { const g = at.get(d) || [], s = C.sum(C.flow(a.filter(count))) + g.reduce((t, x) => t + x.v, 0); return `<div class="day" data-d="${d}"><h3>${dayName(d)}</h3><span>${s ? won(s) : ''}</span></div>${g.map(x => x.row).join('')}${a.map(item).join('')}`; }).join('');
   };
 
   // ───────── 잉크 위의 막대 ─────────
@@ -83,16 +85,16 @@ window.Views = S => {
   const home = {
     hero() {
       const p = span(), m = C.month(pool(), S.state.ym), c = compare(p), f = fixNote();
-      return `<div class="sum"><div class="total">${big(m.total)}</div><p>${c || (m.total ? '비교할 지난달 기록이 아직 없어요' : '아직 쓴 돈이 없어요')}</p>${f ? `<p class="dim">${f}</p>` : ''}</div>
+      return `<div class="sum"><div class="total"${fitN(m.total)}>${big(m.total)}</div><p>${c || (m.total ? '비교할 지난달 기록이 아직 없어요' : '아직 쓴 돈이 없어요')}</p>${f ? `<p class="dim">${f}</p>` : ''}</div>
         <div class="tools"><div data-seg="fix"></div><button type="button" class="gb sq" data-act="toggleCal" aria-label="${S.state.cal ? '막대로 보기' : '달력으로 보기'}">${svg(S.state.cal ? 'bars' : 'cal')}</button></div>`;
     },
     strip() { const p = span(), m = C.month(pool(), S.state.ym); return S.state.cal ? calendar(m, p.upto) : dayBars(m, p.upto); },
     view() {
-      const l = rows().filter(e => e.ym === S.state.ym && !e.group).reverse(), g = bags(S.state.ym), n = todo(), r = [...S.book.review].reverse()[0];
+      const l = rows().filter(e => e.ym === S.state.ym && !e.group).reverse(), g = bags(S.state.ym), n = todo(), r = [...S.book.review].reverse()[0], body = days(l, g.at, e => !S.state.nofix || !e.fixed);
       const what = r ? `${esc(r.name)}${r.amount ? ' ' + won(r.amount) : ''}${n > 1 ? ` 외 ${n - 1}건` : ''}` : S.book.asks[0] ? `${esc(S.book.asks[0].party)}${n > 1 ? ` 외 ${n - 1}건` : ''}` : '읽지 못한 알림';
       const gaps = S.book.gaps.slice(-2).reverse().map(g => `<div class="note"><b>${C.APPS[g.app].name} 잔액이 ${won(Math.abs(g.diff))} 안 맞아요</b><span>${dayName(C.kst(g.from).date)}~${dayName(C.kst(g.to).date)} 사이 ${g.diff < 0 ? '출금' : '입금'} 알림이 빠졌을 수 있어요. 은행 앱에서 보고 직접 적어주세요.</span></div>`).join('');
       return `${demoNote()}${n ? `<button type="button" class="todo" data-act="review"><span class="tx"><b>${n}건만 알려주세요</b><small>${what}</small></span><span class="go">확인하기</span></button>` : ''}
-        ${g.top.length ? `<div class="day"><h3>묶어서 정산</h3></div>${g.top.join('')}` : ''}${days(l, g.at) || g.top.length ? days(l, g.at) : `<div class="empty"><b>${S.waiting ? '불러오고 있어요' : '아직 기록이 없어요'}</b><span class="sub">${S.waiting ? '' : '결제 알림이 오면 여기에 저절로 적혀요.'}</span></div>`}${gaps ? `<div class="notes">${gaps}</div>` : ''}`;
+        ${g.top.length ? `<div class="day"><h3>묶어서 정산</h3></div>${g.top.join('')}` : ''}${body || g.top.length ? body : `<div class="empty"><b>아직 기록이 없어요</b><span class="sub">결제 알림이 오면 여기에 저절로 적혀요.</span></div>`}${gaps ? `<div class="notes">${gaps}</div>` : ''}`;
     },
   };
   const demoNote = () => S.demo ? '<div class="demo"><span>지금 보이는 건 지어낸 예시예요</span><button type="button" class="link" data-act="settings">내 알림 연결</button></div>' : '';
@@ -102,7 +104,7 @@ window.Views = S => {
   function pace(cur, prev, upto) {
     const acc = a => { let s = 0; return a.map(v => s += v); }, n = Math.max(cur.days.length, prev.days.length), a = acc(cur.days).slice(0, upto), b = prev.total ? acc(prev.days) : [];
     const N = monthName;
-    return line({ n, a, b, names: [N(cur.ym), N(prev.ym)], ends: ['1일', `${n}일`], label: `${N(cur.ym)} 누적 ${won(a[a.length - 1] || 0)}`, tip: i => `<b>${i + 1}일까지</b>${a[i] != null ? `${N(cur.ym)} ${won(a[i])}` : ''}${b[i] != null ? `<br>${N(prev.ym)} ${won(b[i])}` : ''}` });
+    return line({ n, a, b, names: [N(cur.ym), N(prev.ym)], ends: ['1일', `${n}일`], label: `${N(cur.ym)} 누적 ${won(a[a.length - 1] || 0)}`, tip: i => `<b>${i + 1}일까지</b>${[a[i] != null && `${N(cur.ym)} ${won(a[i])}`, b[i] != null && `${N(prev.ym)} ${won(b[i])}`].filter(Boolean).join('<br>') || '아직 기록이 없어요'}` });
   }
   let hover = null; // 그래프에서 손가락 위치의 값
   function line({ n, a, b, names, ends, label, tip }) {
@@ -115,7 +117,7 @@ window.Views = S => {
   const report = {
     hero() {
       const m = C.month(pool(), S.state.ym), top = m.cats.find(c => c.name !== '미분류' && c.name !== C.NET), f = fixNote();
-      return `<div class="sum say"><h1>${top ? `${esc(top.name)}에<br>가장 많이 썼어요` : '아직 살펴볼<br>기록이 없어요'}</h1><p>${top ? `${won(m.total)} 가운데 <b>${won(top.total)}</b>, ${Math.round(top.total / Math.max(1, m.total) * 100)}%예요` : '기록이 쌓이면 여기에 정리해 드릴게요'}</p>${f ? `<p class="dim">${f}</p>` : ''}</div><div class="tools"><div data-seg="fix"></div></div>`;
+      return `<div class="sum say"><h1>${top ? `${esc(top.name)}에<br>가장 많이 썼어요` : '아직 살펴볼<br>기록이 없어요'}</h1><p>${top ? (m.total > 0 && top.total <= m.total ? `${won(m.total)} 가운데 <b>${won(top.total)}</b>, ${Math.round(top.total / m.total * 100)}%예요` : `<b>${won(top.total)}</b>을 썼어요. 받은 돈을 빼면 모두 ${won(m.total).replace('-', '−')}이에요`) : '기록이 쌓이면 여기에 정리해 드릴게요'}</p>${f ? `<p class="dim">${f}</p>` : ''}</div><div class="tools"><div data-seg="fix"></div></div>`;
     },
     strip: monthBars,
     view() {
@@ -181,20 +183,20 @@ window.Views = S => {
   const plus = () => S.worth.groups.filter(g => g.total > 0), share = (v, all) => (v / all < .01 ? '1% 미만' : Math.round(v / all * 100) + '%');
   const assets = {
     hero() {
-      const w = S.worth, gain = w.invest - w.put;
-      return `<div class="sum"><div class="total">${big(w.total)}</div><p>${w.put > 0 && S.sec ? `투자에 넣은 돈보다 <b class="${ud(gain)}">${won(Math.abs(gain))} ${gain >= 0 ? '많아요' : '적어요'}</b> (${gain >= 0 ? '+' : '−'}${Math.abs(gain / w.put * 100).toFixed(1)}%)` : w.accounts.length ? '내가 가진 돈을 모두 더했어요' : '아직 보여드릴 자산이 없어요'}</p></div>`;
+      if (S.late) return skAssets.hero(); const w = S.worth, gain = w.invest - w.put;
+      return `<div class="sum"><div class="total"${fitN(w.total)}>${big(w.total)}</div><p>${w.put > 0 && S.sec ? `투자에 넣은 돈보다 <b class="${ud(gain)}">${won(Math.abs(gain))} ${gain >= 0 ? '많아요' : '적어요'}</b> (${gain >= 0 ? '+' : '−'}${Math.abs(gain / w.put * 100).toFixed(1)}%)` : S.secErr && !S.sec ? '증권 계좌를 못 받아서 뺀 금액이에요' : w.accounts.length ? '내가 가진 돈을 모두 더했어요' : '아직 보여드릴 자산이 없어요'}</p></div>`;
     },
     strip() {
-      const g = plus(), all = g.reduce((s, x) => s + x.total, 0); if (!all) return '';
+      if (S.late) return skAssets.strip(); const g = plus(), all = g.reduce((s, x) => s + x.total, 0); if (!all) return '';
       return `<div class="mix">${g.map((x, i) => `<button type="button" class="m${i}" data-group="${x.key}" style="flex-grow:${(x.total / all * 1000).toFixed(0)}" aria-label="${x.name} ${won(x.total)}"></button>`).join('')}</div><div class="mixl">${g.map((x, i) => `<button type="button" data-group="${x.key}"><i class="m${i}"></i>${x.name} <b>${share(x.total, all)}</b></button>`).join('')}</div>`;
     },
     view() {
       const w = S.worth, warn = S.secErr ? `<div class="note"><b>증권 계좌를 불러오지 못했어요</b><span>가계부는 그대로 쓸 수 있어요. ${esc(S.secErr)}</span></div>` : '', add = '<button type="button" class="more" data-own="">자산 직접 추가</button>';
-      if (!w.accounts.length) return `${demoNote()}${warn}<div class="empty"><b>${S.waiting ? '불러오고 있어요' : '아직 자산이 없어요'}</b><span class="sub">잔액이 찍힌 은행 알림이 오거나 증권 시트를 연결하면 채워져요.</span></div>${add}`;
+      if (!w.accounts.length && !S.late) return `${demoNote()}${warn}<div class="empty"><b>아직 자산이 없어요</b><span class="sub">잔액이 찍힌 은행 알림이 오거나 증권 시트를 연결하면 채워져요.</span></div>${add}`;
       const row = a => { const sub = a.own ? `${a.auto ? (a.n ? '자동이체 반영' : '자동이체 대기') : '직접 입력'}${a.at ? ' · ' + dot(a.at) : ''}` : a.group === 'bank' ? `${a.sub ? a.sub + ' · ' : ''}${dot(a.at)} 알림` : a.group === 'reserve' ? `마지막 거래 ${dot(a.at)}` : `그중 현금 ${won(a.cash)}`, T = a.own ? 'button' : 'div';
         return `<${T} ${a.own ? `type="button" data-own="${esc(a.id)}"` : ''} class="it">${tile(a.group)}<span class="tx"><b>${esc(a.name)}</b><small>${esc(sub)}</small></span><span class="am">${won(a.value)}</span></${T}>`; };
       const hs = w.holdings.reduce((s, h) => s + h.value, 0) || 1, hm = w.holdings.length ? Math.max(1, w.holdings[0].value) : 1;
-      return `${demoNote()}${warn}${section('성장', `<div data-seg="line"></div>${growth()}<div data-seg="span"></div>${S.state.line === 'all' ? rates() : ''}`)}
+      return `${demoNote()}${warn}${S.late ? skAssets.grow() : section('성장', `<div data-seg="line"></div>${growth()}<div data-seg="span"></div>${S.state.line === 'all' ? rates() : ''}`)}
         ${w.groups.map(g => `<div class="day" id="g-${g.key}"><h3>${g.name}</h3><span>${won(g.total)}</span></div>${g.list.map(row).join('')}`).join('')}
         ${w.holdings.length ? section('투자 분포', fold('hold', w.holdings.map(h => `<div class="cat plain"><span class="tx"><b>${esc(h.name)}</b><span class="track"><i style="width:${Math.max(0, h.value / hm * 100).toFixed(1)}%"></i></span></span><span class="am">${won(h.value)}<small>${share(h.value, hs)}</small></span></div>`), 6), w.asof ? `<small>${dot(w.asof)} 종가</small>` : '') : ''}`;
     },
@@ -217,5 +219,23 @@ window.Views = S => {
     return l.map(ym => `<button type="button" role="menuitemradio" aria-checked="${ym === S.state.ym}" data-ym="${ym}"><span>${monthName(ym)}</span><small>${won(C.month(pool(), ym).total)}</small></button>`).join('');
   }
 
-  return { josa, pages: { home, report, assets, find: search }, category, months, item, days, todo, find, bagOf, hover: () => hover, esc, today, dayName, dot, monthName, short, firstYm, LINES, SPANS, WEEKS, GROWS };
+  // ───────── 첫 모습 ─────────
+  // 아직 모르는 값은 0으로 쓰지 않고 실루엣으로 둠. 실제 부품의 틀에 막대만 넣어 값이 와도 자리가 그대로임. 내역 화면의 실루엣은 index.html에 있음
+  const sk = (w, h) => `<span class="sk" style="width:${w}${h ? `;height:${h}px` : ''}"></span>`, SEG = '<div class="tools"><div data-seg="fix"></div></div>', wave = (h, n = 12) => Array.from({ length: n }, (_, i) => h * (.45 + .4 * Math.abs(Math.sin(i * 1.7 + 1))));
+  const skLine = `<div class="chart"><svg viewBox="0 0 600 160" preserveAspectRatio="none"><path class="ghost" d="M0,150C90,140 130,112 210,104S330,82 400,58S530,34 600,22"/></svg></div><div class="axis"><span>${sk('32px')}</span><span>${sk('40px')}</span></div>`;
+  const skRow = c => `<div class="${c}"><span class="tile sk"></span><span class="tx"><b>${sk('38%')}</b>${c === 'cat' ? '<span class="track"></span>' : `<small>${sk('24%')}</small>`}</span><span class="am">${sk('74px')}<small class="${c === 'cat' ? 'up' : ''}">${sk('34px')}</small></span></div>`;
+  const skAssets = { hero: () => `<div class="sum"><div class="total">${sk('220px', 38)}</div><p>${sk('66%')}</p></div>`, strip: () => '<div class="mix"><span class="sk"></span></div><div class="mixl"><button type="button" disabled>' + sk('72%') + '</button><button type="button" disabled>' + sk('44%') + '</button></div>', grow: () => section('성장', `<div data-seg="line"></div><p class="lead">${sk('56%')}<small>${sk('70%')}</small><small>${sk('78%')}</small></p>${skLine}<div data-seg="span"></div>`) };
+  const waits = {
+    home: { hero: () => S.sk.hero, strip: () => S.sk.strip, view: () => S.sk.view },
+    report: { hero: () => `<div class="sum say"><h1>${sk('45%', 28)}<br>${sk('66%', 28)}</h1><p>${sk('72%')}</p></div>${SEG}`,
+      strip: () => `<div class="months">${wave(100).map(h => `<button type="button" disabled><span class="v"></span><span class="t"><i style="height:${h.toFixed(0)}%"></i></span><span>${sk('18px')}</span></button>`).join('')}</div>`,
+      view: () => section('지난달과 비교', `<p class="lead">${sk('70%')}</p>${skLine}`) + section('분류', skRow('cat').repeat(5)) },
+    assets: { hero: skAssets.hero, strip: skAssets.strip, view: () => skAssets.grow() + `<div class="day"><h3>${sk('40px')}</h3><span>${sk('70px')}</span></div>${skRow('it').repeat(3)}` },
+    find: { hero: () => '', strip: () => search.strip(), view: () => '<div class="empty"><b>기록을 불러오고 있어요</b></div>' },
+  };
+  const lost = { hero: () => `<div class="sum say"><h1>기록을<br>받지 못했어요</h1><p>${esc(S.failed)}</p></div><div class="tools"><button type="button" class="gb" data-act="retry">다시 받기</button></div>`, strip: () => '', view: () => '' };
+  /** 지금 그릴 화면. 받는 중이면 실루엣, 못 받았으면 다시 받기 */
+  const page = tab => S.waiting ? waits[tab] : S.failed ? lost : { home, report, assets, find: search }[tab];
+
+  return { josa, page, pages: { home, report, assets, find: search }, category, months, item, days, todo, find, bagOf, hover: () => hover, esc, today, dayName, dot, monthName, short, firstYm, LINES, SPANS, WEEKS, GROWS };
 };

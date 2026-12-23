@@ -34,6 +34,9 @@ const id = g.data.raws[0].id; let s = post({ action: 'save', pin: '123456', item
 ok('결정과 규칙 저장', s.data.decisions[id].category === '생활비' && s.data.rules.length === 1 && s.data.rules[0].id);
 s = post({ action: 'save', pin: '123456', items: [{ type: 'decide', id, value: null }, { type: 'rule', id: s.data.rules[0].id, value: null }] }); ok('취소', !s.data.decisions[id] && !s.data.rules.length);
 s = post({ action: 'save', pin: '123456', items: [{ type: 'manual', value: { amount: 5000, party: '현금 붕어빵', category: '식비', at: '2026-12-02T03:00:00Z' } }] }); ok('직접 입력', s.data.raws.some(r => r.app === 'manual' && r.entry.amount === 5000));
+{ const id = 'c'.repeat(32), put = (amount, k) => post({ action: 'save', pin: '123456', items: [{ type: 'manual', id: k || id, value: { amount, party: '재시도', category: '식비', at: '2026-12-02T04:00:00Z' } }] }), mine = r => r.data.raws.filter(x => x.id === id).map(x => x.entry.amount);
+  put(700); ok('다시 보낸 직접 입력은 한 건', mine(put(700)).join() === '700'); ok('고쳐서 다시 보내면 고친 값', mine(put(900)).join() === '900');
+  ok('알림 원문은 덮어쓰지 않음', !put(1, g.data.raws[0].id).ok); ok('이상한 id 거부', !put(1, 'x').ok); }
 const row = i => ({ id: i.toString(16).padStart(32, '0'), at: '2026-01-02T03:00:00Z', t: '지출', c: '식비', s: '', n: '=1+1', a: -1000 - i, p: '카드' }), rows = Array.from({ length: 1500 }, (_, i) => row(i));
 ok('가져오기는 PIN 필요', !post({ action: 'import', rows }).ok);
 s = post({ action: 'import', pin: '123456', rows }); ok('한꺼번에 가져오기', s.added === 1500 && s.data.old.length === 1500);

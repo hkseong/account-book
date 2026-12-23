@@ -355,6 +355,15 @@
     return { ...g, list, paid, got, net };
   }
 
+  /** 두 이름이 같은 곳인지. 'same' 같음 / 'near' 한쪽이 다른 쪽을 품음 / 'unknown' 이름이 없거나 결제대행사라 모름 / '' 다름 */
+  function alike(a, b) {
+    const x = keyOf(a), y = keyOf(b);
+    if (x && x === y) return 'same';
+    if (!x || !y || PG.test(a) || PG.test(b)) return 'unknown';
+    return x.length > 1 && y.length > 1 && (x.includes(y) || y.includes(x)) ? 'near' : '';
+  }
+  const PERSON = /^[가-힣]{2,4}$/;
+
   /** 알림(+ 가져온 과거 내역) 전체 → 가계부. sec: 증권 계좌 입출금(assets.js의 flows). 내 은행과 오간 돈을 알아보는 데만 씀.
    *  saving: 직접 적은 자산 [{ name, feed }]. feed(이체에 찍히는 글자)가 알림에 있으면 지출이 아니라 그 자산으로 간 저축 */
   function build(raws, rules, decisions, old, sec, saving) {
@@ -364,6 +373,7 @@
     const ev = raws.map(parse).sort((a, b) => new Date(a.at) - new Date(b.at) || (a.id < b.id ? -1 : 1));
     ev.forEach(e => { e.t = +new Date(e.at); e.src = [e.id]; const d = decisions[e.id]; if (d && d.amount > 0) { e.amount = d.amount; if (e.kind === 'unread') { e.kind = 'pay'; } } });
     if (saving && saving.length) { const byRaw = {}; raws.forEach(r => { byRaw[r.id] = r; }); ev.forEach(e => { const o = e.type === 'bank' && e.dir === 'out' && saving.find(o => mentions(byRaw[e.id], o.feed || [])); e.saving = o ? saveOf(o.name) || o.name : ''; }); }
+    const gaps = findGaps(ev); // 아래에서 금액을 줄이기 전에
     const skipped = ev.filter(e => e.kind === 'skip'), unread = ev.filter(e => e.kind === 'unread' && !(decisions[e.id] || {}).hidden);
     const gone = overlap(ev, old.filter(r => r.s !== '증권'), decisions, rules);
     // 비상금(CMA)에서 내 은행으로 옮긴 돈인데 은행 알림이 늦게 온 경우
@@ -375,17 +385,20 @@
     const drop = (e, why) => { used.add(e.id); internal.push({ ...e, why }); };
     const nearest = (e, pool, ok, win) => pool.filter(x => x !== e && !used.has(x.id) && Math.abs(x.t - e.t) <= win && ok(x)).sort((a, b) => Math.abs(a.t - e.t) - Math.abs(b.t - e.t))[0];
 
-    // 1) 카드 승인 + 계좌 출금 = 한 건. 정보가 많은 승인 쪽을 남김
-    live.filter(e => e.kind === 'pay' && e.type !== 'wallet' && e.type !== 'manual' && e.amount).forEach(p => {
-      const w = nearest(p, live, x => x.kind === 'move' && x.dir === 'out' && x.type === 'bank' && x.amount === p.amount && x.party !== '카카오페이', 5 * MIN);
-      if (w) { p.src.push(w.id); if (!p.party) p.party = w.party; drop(w, '카드 승인과 같은 거래'); }
-    });
+    // 1) 카드 승인 + 계좌 출금 = 한 건. 정보가 많은 승인 쪽을 남김. 이름이 같은 출금이 먼저이고, 늦게 와도(30분) 알아봄.
+    //    금액만 같고 이름이 다르면 따로 보낸 돈일 수 있어 합치지 않고 물음
+    const buys = live.filter(e => e.kind === 'pay' && e.type !== 'wallet' && e.type !== 'manual' && e.amount), taken = (p, x) => x.kind === 'move' && x.dir === 'out' && x.type === 'bank' && x.amount === p.amount && x.party !== '카카오페이';
+    const join = (p, w) => { if (!w) return; p.joined = true; p.src.push(w.id); if (!p.party) p.party = w.party; drop(w, '카드 승인과 같은 거래'); };
+    buys.forEach(p => join(p, nearest(p, live, x => taken(p, x) && /same|near/.test(alike(p.party, x.party)), 30 * MIN)));
+    buys.filter(p => !p.joined).forEach(p => join(p, nearest(p, live, x => taken(p, x) && alike(p.party, x.party) === 'unknown', 5 * MIN)));
+    buys.filter(p => !p.joined).forEach(p => { const w = nearest(p, live, x => taken(p, x), 5 * MIN); if (w) w.doubt = p.party; });
 
-    // 2) 내 은행끼리 옮긴 돈
+    // 2) 내 은행끼리 옮긴 돈. 양쪽에 서로 다른 사람 이름이 찍혔으면(내 이름은 빼고) 남과 주고받은 별개의 두 건
+    const strangers = (o, i) => { const a = bare(o.party), b = bare(i.party); return a !== b && PERSON.test(a) && PERSON.test(b) && !self.has(a) && !self.has(b); };
     live.filter(e => e.kind === 'move' && e.dir === 'out' && e.type === 'bank' && !used.has(e.id) && e.party !== '카카오페이').forEach(o => {
-      const i = nearest(o, live, x => x.kind === 'move' && x.dir === 'in' && x.type === 'bank' && (x.app !== o.app || (x.acct && o.acct && x.acct !== o.acct)) && x.amount === o.amount && x.party !== '카카오페이', 10 * MIN);
+      const i = nearest(o, live, x => x.kind === 'move' && x.dir === 'in' && x.type === 'bank' && (x.app !== o.app || (x.acct && o.acct && x.acct !== o.acct)) && x.amount === o.amount && x.party !== '카카오페이' && !strangers(o, x), 10 * MIN);
       if (!i) return;
-      drop(o, '내 계좌끼리 이체'); drop(i, '내 계좌끼리 이체'); [o, i].forEach(x => { const n = bare(x.party); if (/^[가-힣]{2,4}$/.test(n)) self.add(n); });
+      drop(o, '내 계좌끼리 이체'); drop(i, '내 계좌끼리 이체'); if (alike(o.party, i.party)) [o, i].forEach(x => { const n = bare(x.party); if (PERSON.test(n)) self.add(n); });
       moves.push(transfer(o, APPS[o.app].name, o.app === i.app ? `${APPS[i.app].name} 다른 계좌` : APPS[i.app].name, [o.id, i.id]));
     });
 
@@ -417,18 +430,22 @@
       }
     });
 
-    // 4) 취소는 가장 가까운 앞선 결제를 지움
-    live.filter(e => e.kind === 'cancel' && !used.has(e.id)).forEach(c => {
-      const same = live.filter(x => !used.has(x.id) && x.kind === 'pay' && x.amount === c.amount && x.t <= c.t && c.t - x.t <= 60 * DAY);
-      const p = same.filter(x => keyOf(x.party) === keyOf(c.party)).pop() || (same.length === 1 ? same[0] : null);
-      if (p) { drop(p, '취소된 결제'); drop(c, '결제 취소'); }
+    // 4) 취소는 같은 가게의 앞선 결제(체크카드는 은행 출금으로도 옴)를 지움. 일부만 취소했으면 그만큼 뺌. 가게가 다르면 지우지 않고 물음
+    const undone = [];
+    live.filter(e => e.kind === 'cancel' && e.amount && !used.has(e.id)).forEach(c => {
+      if (undone.some(x => x.app !== c.app && x.amount === c.amount && c.t - x.t <= 30 * MIN && alike(x.party, c.party))) return drop(c, '이미 뺀 취소'); // 카드와 은행이 같은 취소를 따로 알림
+      const past = live.filter(x => !used.has(x.id) && (x.kind === 'pay' || x.type === 'bank') && x.dir === 'out' && x.type !== 'manual' && x.t <= c.t && c.t - x.t <= 60 * DAY), full = past.filter(x => x.amount === c.amount), by = k => full.filter(x => alike(x.party, c.party) === k).pop();
+      const p = by('same') || by('near') || (full.length === 1 && full[0].kind === 'pay' && by('unknown'));
+      if (p) { drop(p, '취소된 결제'); drop(c, '결제 취소'); undone.push(c); return; }
+      const part = !decisions[c.id] && past.filter(x => x.amount > c.amount && alike(x.party, c.party) === 'same').pop();
+      if (part) { part.amount -= c.amount; part.back = (part.back || 0) + c.amount; part.src.push(c.id); drop(c, '일부 취소'); undone.push(c); }
     });
 
     // 5) 분류
     let entries = live.filter(e => !used.has(e.id)).map(e => {
       const k = kst(e.at), d = decisions[e.id] || {};
       const x = { id: e.id, at: e.at, date: k.date, ym: k.ym, time: k.time, hour: k.hour, dow: k.dow, app: e.app, dir: e.dir, kind: e.kind, amount: e.amount, share: e.amount,
-        party: e.party, name: d.name || e.party || APPS[e.app].name, done: !!d.done, person: e.person, cur: e.cur, months: e.months, src: e.src, category: '', by: '', status: 'ok', hidden: false, note: d.note || '', settled: [] };
+        party: e.party, name: d.name || e.party || APPS[e.app].name, done: !!d.done, person: e.person, cur: e.cur, months: e.months, src: e.src, back: e.back || 0, category: '', by: '', status: 'ok', hidden: false, note: d.note || '', settled: [] };
       if (d.hidden) { x.hidden = true; x.by = '제외함'; return x; }
       if (d.group) x.group = d.group;
       if (!x.amount) { x.status = 'review'; x.ask = 'amount'; x.reason = `${e.cur.code} ${e.cur.amount} 결제예요. 원화 금액을 알려주세요`; return x; }
@@ -454,6 +471,7 @@
       }
       if (d.category) { x.category = d.category; x.by = '직접 지정'; }
       else if (e.manualCat) { x.category = RENAMED[e.manualCat] || e.manualCat; x.by = '직접 입력'; }
+      else if (e.doubt && !own.rule) { x.status = 'review'; x.ask = 'category'; x.reason = `${e.doubt} 결제와 금액이 같아요. 따로 보낸 돈이면 분류를, 같은 돈이면 지출 아님을 골라주세요`; x.guess = own.category || ''; x.vague = true; }
       else if (e.person && !own.rule) { x.status = 'review'; x.ask = 'send'; x.reason = `${e.party || '누군가'}에게 보낸 돈이에요. 무엇이었나요?`; x.guess = k.hour >= 11 ? '식비' : ''; }
       else if (e.type === 'bank' && e.party === '카카오페이') { x.status = 'review'; x.ask = 'category'; x.reason = '카카오페이로 나갔지만 어디에 썼는지 몰라요'; x.vague = true; }
       else {
@@ -501,7 +519,7 @@
     const groups = bags.map(g => pool(g, entries)).filter(g => g.list.length);
     entries.filter(e => e.ask === 'income').forEach(i => { i.candidates = settleCandidates(i, entries); });
 
-    return { entries, groups, internal, moves, skipped, unread, gaps: findGaps(ev), review: entries.filter(e => e.status === 'review'), asks: past.asks };
+    return { entries, groups, internal, moves, skipped, unread, gaps, review: entries.filter(e => e.status === 'review'), asks: past.asks };
   }
 
   /** 같은 계좌의 앞뒤 잔액이 안 맞으면 그 사이 알림이 빠진 것 */

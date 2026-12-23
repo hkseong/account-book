@@ -16,7 +16,7 @@ window.Sheets = (S, V) => {
   }
   function close() {
     if (!dlg.open || moving) return; flow = null;
-    const from = getComputedStyle(dlg).transform, end = () => { moving = null; dlg.classList.remove('closing'); document.body.append($('toast')); dlg.close(); dlg.style.transform = ''; sheet.innerHTML = ''; };
+    const from = getComputedStyle(dlg).transform, end = () => { moving = null; dlg.classList.remove('closing', 'kb'); document.body.append($('toast')); dlg.close(); dlg.style.transform = ''; sheet.innerHTML = ''; };
     if (calm()) return end();
     dlg.classList.add('closing'); moving = dlg.animate([{ transform: from === 'none' ? 'translateY(0)' : from }, { transform: 'translateY(105%)' }], { duration: 260, easing: 'cubic-bezier(.4,0,.8,.6)', fill: 'forwards' });
     const mine = moving, done = () => { if (moving === mine) { end(); mine.cancel(); } }; mine.onfinish = done; setTimeout(done, 400); // 화면이 가려져 애니메이션이 멈춰도 닫힘
@@ -33,6 +33,15 @@ window.Sheets = (S, V) => {
   dlg.addEventListener('pointerup', drop); dlg.addEventListener('pointercancel', drop);
   dlg.addEventListener('cancel', ev => { ev.preventDefault(); close(); });
   dlg.addEventListener('click', ev => { if (ev.target === dlg) { const r = dlg.getBoundingClientRect(); if (ev.clientY < r.top || ev.clientY > r.bottom || ev.clientX < r.left || ev.clientX > r.right) close(); } });
+
+  // 자판이 올라오면 그 위의 보이는 자리에 시트를 맞춤. 그래야 끝까지 내렸을 때 저장 버튼이 나옴
+  const vv = window.visualViewport;
+  function fit() {
+    const kb = document.documentElement.clientHeight - vv.height - vv.offsetTop, up = dlg.open && kb > 120 && dlg.contains(document.activeElement), was = dlg.classList.contains('kb');
+    dlg.classList.toggle('kb', up); if (!up) return; dlg.style.setProperty('--kb', kb + 'px'); dlg.style.setProperty('--vh', vv.height + 'px');
+    if (!was) requestAnimationFrame(() => document.activeElement.scrollIntoView({ block: 'nearest' }));
+  }
+  if (vv) { vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); }
 
   // ───────── 공통 조각 ─────────
   const cats = (cur, attr, first) => `<div class="cats">${[...C.CATEGORIES].sort((a, b) => (b.name === first) - (a.name === first)).map(c => `<button type="button" data-${attr}="${c.name}" aria-pressed="${c.name === cur}">${tile(c.name)}<span>${c.name}</span></button>`).join('')}</div>`;
@@ -250,24 +259,25 @@ window.Sheets = (S, V) => {
     S.commit(items, '저장했어요'); step();
   }
   function add() {
-    const k = today(); form = { cat: '', dir: 'out' };
+    const k = today(); form = { cat: '', dir: 'out', id: S.newId() }; // 다시 눌러도 같은 id라 한 번만 저장됨
+   
     open('직접 적기', `<div data-seg="dir"></div><div class="row amount"><label for="mAmt">금액</label><input id="mAmt" inputmode="numeric" placeholder="0" autocomplete="off"><span>원</span></div>${field('mName', '어디에서', 'placeholder="가게나 사람 이름" autocomplete="off"')}<div class="row two"><div><label for="mDate">날짜</label><input class="field" type="date" id="mDate" value="${k.date}" max="${k.date}"></div><div><label for="mTime">시각</label><input class="field" type="time" id="mTime" value="${k.time}"></div></div><div id="mCats"><div class="lb">분류</div>${cats('', 'fc')}</div><div class="err"></div><button type="button" class="primary" data-act="saveManual">저장</button>`);
   }
   function saveManual() {
     const amount = digits($('mAmt').value), party = $('mName').value.trim(), at = new Date(`${$('mDate').value}T${$('mTime').value || '12:00'}:00+09:00`);
     if (!amount) return fail('금액을 적어주세요.'); if (!party) return fail('어디에서 썼는지 적어주세요.'); if (isNaN(at)) return fail('날짜를 골라주세요.'); if (form.dir === 'out' && !form.cat) return fail('분류를 골라주세요.');
-    S.save([{ type: 'manual', value: { dir: form.dir, amount, party, category: form.dir === 'out' ? form.cat : '', at: at.toISOString() } }]);
+    S.save([{ type: 'manual', id: form.id, value: { dir: form.dir, amount, party, category: form.dir === 'out' ? form.cat : '', at: at.toISOString() } }]);
   }
 
   // ───────── 자산 직접 적기: 알림이 오지 않는 청약, 적금 등 ─────────
   function own(id) {
-    const o = (S.data.assets || []).find(x => x.id === id) || { name: '', group: 'save', amount: '' }, cur = id ? Math.abs(S.worth.accounts.find(a => a.id === id).value).toLocaleString() : ''; form = { own: id, group: o.group };
+    const o = (S.data.assets || []).find(x => x.id === id) || { name: '', group: 'save', amount: '' }, cur = id ? Math.abs(S.worth.accounts.find(a => a.id === id).value).toLocaleString() : ''; form = { own: id, id: id || S.newId(), group: o.group };
     open(id ? o.name : '자산 직접 추가', field('oName', '이름', `placeholder="주택청약" value="${esc(o.name)}"`) + field('oAmt', '지금 잔액', `inputmode="numeric" placeholder="0" value="${cur}"`) + `<div class="row"><div class="lb">종류</div>${chips(['save', 'invest', 'bank', 'reserve', 'debt'].map(k => [k, Assets.GROUPS[k][0]]), o.group, 'kind')}</div>`
       + field('oFeed', '자동이체에 찍히는 글자 (선택)', `placeholder="예: 주택청약, 575700" value="${esc((o.feed || []).join(', '))}"`, '<p class="sub">은행 출금 알림에 이 글자가 있으면 지출로 세지 않고 여기 잔액에 더해요. 잔액을 고치면 그 뒤의 이체부터 다시 더해요.</p>') + `<div class="err"></div><button type="button" class="primary" data-act="saveOwn">저장</button>${id ? '<button type="button" class="second" data-act="dropOwn">지우기</button>' : ''}`);
   }
   function saveOwn() {
     const name = $('oName').value.trim(), v = $('oAmt').value.trim(); if (!name || !/\d/.test(v)) return fail('이름과 잔액을 적어주세요.');
-    S.save([{ type: 'asset', id: form.own, value: { name, group: form.group, amount: digits(v), at: today().date, since: new Date().toISOString(), feed: $('oFeed').value.split(',').map(x => x.trim()).filter(x => x.length >= 2) } }]);
+    S.save([{ type: 'asset', id: form.id, value: { name, group: form.group, amount: digits(v), at: today().date, since: new Date().toISOString(), feed: $('oFeed').value.split(',').map(x => x.trim()).filter(x => x.length >= 2) } }]);
   }
 
   // ───────── 과거 내역 가져오기 ─────────
@@ -307,7 +317,7 @@ window.Sheets = (S, V) => {
   const server = () => open('서버 연결', `<p class="say2">구글 Apps Script 주소와 PIN을 넣으면 내 가계부가 열려요. 이 기기에만 저장돼요.</p>${field('sApi', 'Apps Script 주소', `type="url" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(S.api)}"`)}${field('sPin', 'PIN', 'type="password" inputmode="numeric" autocomplete="current-password"')}<div class="err"></div><button type="button" class="primary" data-act="connect">연결</button>${S.demo ? '' : '<button type="button" class="second" data-act="disconnect">이 기기에서 연결 끊기</button>'}`);
   async function connect() {
     const u = $('sApi').value.trim(), p = $('sPin').value.trim(); if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u)) return fail('https://script.google.com/…/exec 형식의 주소를 넣어주세요.'); if (!p) return fail('PIN을 적어주세요.');
-    fail('연결하고 있어요…'); try { await S.connect(u, p); close(); S.toast('연결했어요'); } catch (e) { fail(/^(Failed to fetch|Load failed)$/.test(e.message) ? '서버에 닿지 못했어요. 주소와 배포 권한을 확인해 주세요.' : e.message); }
+    fail('연결하고 있어요…'); try { await S.connect(u, p); close(); S.toast('연결했어요'); } catch (e) { fail(e.lost ? '서버에 닿지 못했어요. 주소와 배포 권한을 확인해 주세요.' : e.message); }
   }
 
   /** 분류 하나 자세히 */
@@ -347,7 +357,7 @@ window.Sheets = (S, V) => {
   }
   sheet.addEventListener('input', ev => {
     const t = ev.target; if (t.id === 'fRule') $('fScope').hidden = !t.checked;
-    if (t.inputMode === 'numeric' && t.type !== 'password') { const n = digits(t.value); t.value = n ? n.toLocaleString() : ''; } // 쓰면서 세 자리마다 쉼표
+    if (t.inputMode === 'numeric' && t.type !== 'password') { const n = digits(t.value); t.value = n ? n.toLocaleString() : ''; if (t.id === 'mAmt') t.style.fontSize = t.value.length > 11 ? Math.max(20, Math.floor(44 * 11 / t.value.length)) + 'px' : ''; } // 쓰면서 세 자리마다 쉼표
   });
   sheet.addEventListener('change', async ev => {
     if (ev.target.id === 'fFile') readFile(ev.target.files[0]);

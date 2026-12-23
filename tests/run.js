@@ -287,5 +287,24 @@ load('assets.js');
   }
   eq('증권 연결이 없어도 계산', Assets.build(null, b, [], '2026-12-02').total, 5000);
 }
+// 금액만 같은 남의 거래를 지우거나 합치지 않음
+{
+  const pay = (at, amt, who, app = 'hana') => N(app, at, `체크카드 결제 ${amt.toLocaleString('en-US')}원`, who), undo = (at, amt, who) => N('hana', at, `결제 취소 ${amt.toLocaleString('en-US')}원`, who);
+  const out = (at, amt, who, app = 'kb') => N(app, at, `출금 ${amt.toLocaleString('en-US')}원`, who), inn = (at, amt, who, app = 'hana') => N(app, at, `입금 ${amt.toLocaleString('en-US')}원`, who);
+  const l = r => r.entries.map(e => [e.party, e.share, e.status === 'review']), tot = r => Core.sum(Core.flow(r.entries));
+  let r = B([pay('01T10:00', 30000, '무신사'), pay('01T12:00', 10000, '수원갈비'), undo('02T10:00', 10000, '무신사')]);
+  eq('일부 취소는 그 가게에서만 뺌', [l(r), r.entries[0].back], [[['무신사', 20000, false], ['수원갈비', 10000, false]], 10000]);
+  r = B([pay('01T10:00', 30000, '무신사'), undo('02T10:00', 10000, '무신사'), undo('03T10:00', 5000, '무신사')]); eq('일부 취소 두 번', l(r), [['무신사', 15000, false]]);
+  r = B([pay('01T12:00', 10000, '수원갈비'), undo('02T10:00', 10000, '코레일')]); eq('결제를 못 찾은 취소는 물음', [l(r)[0], r.review.length], [['수원갈비', 10000, false], 1]);
+  r = B([out('01T12:00', 10000, '행복PC중앙'), undo('02T10:00', 10000, '행복PC중앙')]); eq('은행 출금으로 온 결제의 취소', r.entries.length, 0);
+  r = B([pay('01T10:00', 9000, '이디야'), pay('01T11:00', 9000, '이디야'), undo('02T10:00', 9000, '이디야'), N('kb', '02T10:01', '결제 취소 9,000원', '이디야')]); eq('카드와 은행이 같은 취소를 따로 알려도 한 번', l(r), [['이디야', 9000, false]]);
+  r = B([N('hana', '01T10:00', '결제 9,000원', '이디야 잔액 91,000원'), N('hana', '02T10:00', '결제 취소 3,000원', '이디야 잔액 94,000원')]); eq('일부 취소가 잔액 비교를 흔들지 않음', [r.gaps.length, tot(r)], [0, 6000]);
+  r = B([pay('01T12:00', 10000, '학식당', 'hanacard'), out('01T12:03', 10000, '김민수')]); eq('결제 직후 같은 금액의 송금은 따로 묻고 셈', [l(r), tot(r)], [[['학식당', 10000, false], ['김민수', 10000, true]], 20000]);
+  r = B([pay('01T12:00', 10000, '학식당', 'hanacard'), out('01T12:01', 10000, '김민수'), out('01T12:03', 10000, '학식당')]); eq('이름이 같은 출금과 먼저 짝지음', l(r).map(x => x[0]), ['학식당', '김민수']);
+  r = B([pay('01T12:00', 10000, '학식당', 'hanacard'), out('01T12:20', 10000, '학식당')]); eq('늦게 온 출금 알림도 한 건', l(r), [['학식당', 10000, false]]);
+  r = B([pay('01T12:00', 10000, '학식당', 'hanacard'), out('01T12:01', 10000, '나이스페이')]); eq('대행사 이름의 출금은 같은 거래', r.entries.length, 1);
+  r = B([out('01T12:00', 20000, '김민수'), inn('01T12:05', 20000, '박지훈')]); eq('남과 주고받은 같은 금액은 이체가 아님', [r.internal.length, r.review.length], [0, 2]);
+  r = B([out('01T12:00', 20000, '홍길동'), inn('01T12:05', 20000, '홍길동')]); eq('내 이름끼리는 이체', [r.entries.length, r.moves.length], [0, 1]);
+}
 print(`${pass}개 통과, ${fail}개 실패`);
 if (fail) throw new Error('테스트 실패');
