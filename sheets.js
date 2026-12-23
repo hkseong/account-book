@@ -82,7 +82,8 @@ window.Sheets = (S, V) => {
     if (e.ask === 'amount') return top(amountOf(e), e.name, sub) + `<button type="button" class="primary" data-entry="${e.id}">원화 금액 적기</button>`;
     if (e.ask === 'income') {
       const c = (e.candidates || []).map(x => ({ ...x, e: find(x.id) })).filter(x => x.e).slice(0, 3);
-      return top(amountOf(e), e.name, sub) + (c.length ? `<div class="lb">이 결제의 정산인가요?</div>${c.map(x => `<button type="button" class="cand" data-settle="${e.id}" data-to="${x.id}"><span><b>${esc(x.e.name)}</b><small>${dayName(x.e.date)}${x.note ? ' · ' + x.note : ''}</small></span><span class="am">${won(x.e.amount)}<small>내 몫 ${won(x.e.share - e.amount)}</small></span></button>`).join('')}` : '') + `<div class="acts2">${putIn(e)}<button type="button" class="second" data-entry="${e.id}">결제 고르기·이름 적기</button><button type="button" class="second" data-early="${e.id}">정산인데 나중에 이을게요</button><button type="button" class="second" data-income="${e.id}">수입이에요</button><button type="button" class="second" data-hide="${e.id}">내 돈을 옮긴 거예요</button></div>`;
+      const u = (e.cancels || []).map(x => find(x.id)).filter(Boolean);
+      return top(amountOf(e), e.name, sub) + (u.length ? `<div class="lb">어느 결제가 취소됐나요?</div>${u.map(x => `<button type="button" class="cand" data-cancel="${e.id}" data-to="${x.id}"><span><b>${esc(x.name)}</b><small>${dayName(x.date)} ${x.time}</small></span><span class="am">${won(x.whole || x.amount)}</span></button>`).join('')}` : '') + (c.length ? `<div class="lb">이 결제의 정산인가요?</div>${c.map(x => `<button type="button" class="cand" data-settle="${e.id}" data-to="${x.id}"><span><b>${esc(x.e.name)}</b><small>${dayName(x.e.date)}${x.note ? ' · ' + x.note : ''}</small></span><span class="am">${won(x.e.amount)}<small>내 몫 ${won(x.e.share - e.amount)}</small></span></button>`).join('')}` : '') + `<div class="acts2">${putIn(e)}<button type="button" class="second" data-entry="${e.id}">결제 고르기·이름 적기</button><button type="button" class="second" data-early="${e.id}">정산인데 나중에 이을게요</button><button type="button" class="second" data-income="${e.id}">수입이에요</button><button type="button" class="second" data-hide="${e.id}">내 돈을 옮긴 거예요</button></div>`;
     }
     const ok = e.status !== 'review';
     return top(amountOf(e), e.name, sub) + cats(ok ? e.category : '', `id="${e.id}" data-quick`, e.guess) + `<div class="acts2">${putIn(e)}<button type="button" class="second" data-hide="${e.id}">지출 아님</button><button type="button" class="second" data-entry="${e.id}">자세히 적기</button></div>`;
@@ -123,6 +124,7 @@ window.Sheets = (S, V) => {
   function edit(id) {
     const e = find(id); if (!e) { const m = S.book.moves.find(x => x.id === id); return m && moved(m); } const keep = flow;
     const show = (t, b) => { open(t, b); flow = keep; };
+    if (e.undone) { const k = C.kst(e.undone.at); return show('취소된 결제', top(won(e.whole || e.amount), e.name, `${dayName(e.date)} ${e.time}`) + `<p class="say2">${dayName(k.date)} ${k.time}에 ${e.undone.party ? `<b>${esc(e.undone.party)}</b> 이름으로 ` : ''}돌아와서 쓴 돈에 넣지 않았어요.</p><div class="err"></div><button type="button" class="primary" data-act="close">알겠어요</button><button type="button" class="second" data-uncancel="${e.undone.id}">취소가 아니에요</button>${rawBox(rawText(e))}`); }
     if (e.whole) return show('나눠 적은 결제', top(won(e.whole), e.party, `${dayName(e.date)} ${e.time} · 규칙대로 나눴어요`) + S.book.entries.filter(x => x.id === id).map(x => `<div class="it">${tile(x.category)}<span class="tx"><b>${esc(x.name)}</b><small>${esc(x.category)}</small></span><span class="am">${won(x.amount)}</span></div>`).join('') + `<div class="err"></div><button type="button" class="second" data-hide="${id}">지출에서 빼기</button>`);
     const canRule = e.party && !e.person && e.party !== '카카오페이' && e.app !== 'manual', pg = C.PG.test(e.party), mix = C.mixed(e.party);
     form = { id, cat: e.category, scope: pg || mix ? 'near' : 'all', time: false, canRule };
@@ -327,6 +329,8 @@ window.Sheets = (S, V) => {
   function click(b, d) {
     const one = (items, msg) => { S.commit(items, msg); step(); return true; };
     if (d.settle) return one([{ type: 'decide', id: d.settle, value: { settles: d.to } }], '정산으로 이었어요');
+    if (d.cancel) return one([{ type: 'decide', id: d.cancel, value: { cancels: d.to } }], '취소된 결제로 뺐어요');
+    if (d.uncancel) return one([{ type: 'decide', id: d.uncancel, value: { cancels: false } }], '다시 쓴 돈에 넣었어요');
     if (d.income) return one([{ type: 'decide', id: d.income, value: { income: true } }], '수입으로 적었어요');
     if (d.hide) return one([dec(d.hide, { hidden: true })], '지출에서 뺐어요');
     if (d.early) return one([{ type: 'decide', id: d.early, value: { category: C.NET } }], '쓴 돈에서 뺐어요. 나중에 결제에서 이을 수 있어요');

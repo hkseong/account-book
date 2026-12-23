@@ -114,7 +114,7 @@ eq('페이 결제와 은행 출금 짝', brief(B([N('hana', '01T12:00', '출금 
   eq('정산을 결제 제외 뒤에도 깨지지 않음', B(raws.slice(1), [], { back: { settles: 'meal' } }).review.length, 1);
 }
 eq('송금은 용도를 물음', B([N('kakaopay', '01T19:00', '카카오페이', '김민수님에게 12,000원을 보냈어요')]).review[0].ask, 'send');
-eq('취소', B([N('hana', '01T12:00', '결제 9,000원', '이디야'), N('hana', '02T12:00', '결제 취소 9,000원', '이디야')]).entries.length, 0);
+eq('취소', B([N('hana', '01T12:00', '결제 9,000원', '이디야'), N('hana', '02T12:00', '결제 취소 9,000원', '이디야')]).entries.map(e => [e.hidden, e.by]), [[true, '결제 취소']]);
 eq('카드대금은 지출 아님', Core.spend(B([N('hana', '01T12:00', '출금 300,000원', '카드대금')]).entries).length, 0);
 eq('광고 단어가 섞인 결제도 기록', P('hana', '결제 완료 5,000원', '이벤트플라워')[0], 'pay');
 
@@ -287,6 +287,33 @@ load('assets.js');
   }
   eq('증권 연결이 없어도 계산', Assets.build(null, b, [], '2026-12-02').total, 5000);
 }
+// '취소'라는 말 없이 입금으로 돌아온 환불
+{
+  const kb = (at, dir, amt, who, bal = '') => N('auto', at, `${dir} ${amt.toLocaleString('en-US')}원`, `홍*동님 123456-**-***789 ${who}  FBS${dir} ${amt.toLocaleString('en-US')}${bal}`);
+  const out = (at, amt, who) => kb(at, '출금', amt, who), inn = (at, amt, who) => kb(at, '입금', amt, who);
+  const go = (l, d) => { const r = B(l, [], d), c = r.entries.find(e => e.dir === 'in'); return { r, on: r.entries.filter(e => e.dir === 'out' && !e.hidden).length, off: r.entries.filter(e => e.undone).length, ask: c && c.status === 'review' ? c.cancels.length : -1, c }; };
+  const say = x => [x.on, x.off, x.ask], P = 'PAYCO자동결', H = '현대카드(';
+  const real = [out('23T19:58', 14000, P), inn('23T20:03', 14000, H), out('23T20:04', 14000, P)];
+  let x = go(real); eq('취소하고 다시 결제하면 한 번만 셈', [say(x), Core.sum(Core.flow(x.r.entries))], [[1, 1, -1], 14000]);
+  eq('취소된 결제는 앞의 것', x.r.entries.find(e => e.undone).id, real[0].id);
+  eq('취소 푸시', Core.reply(x.r, real[1].id).show, '14,000원 · 결제 취소');
+  const pid = l => l.map(k => k.id);
+  x = go(real, { [real[0].id]: { category: '식비' } }); eq('분류를 고른 결제도 취소', say(x), [1, 1, -1]);
+  x = go(real, { [real[1].id]: { cancels: false } }); eq('취소가 아니라고 하면 되돌리고 물음', say(x), [2, 0, 1]);
+  x = go([out('10T10:00', 14000, P), inn('13T10:00', 14000, H)]); eq('며칠 뒤에 오면 물음', say(x), [1, 0, 1]);
+  let l = [out('10T10:00', 14000, P), out('10T12:00', 14000, '맛나분식'), inn('10T13:00', 14000, H)]; x = go(l); eq('후보가 둘이면 물음', say(x), [2, 0, 2]);
+  x = go(l, { [l[2].id]: { cancels: l[1].id } }); eq('고른 결제만 취소', [say(x), x.r.entries.find(e => e.undone).id], [[1, 1, -1], l[1].id]);
+  x = go(l, { [l[2].id]: { cancels: 'f'.repeat(32) } }); eq('고른 결제가 없어졌으면 다시 물음', say(x), [2, 0, 2]);
+  x = go([out('10T10:00', 14000, '맛나분식'), inn('10T13:00', 14000, H)]); eq('간편결제가 아니면 물음', say(x), [1, 0, 1]);
+  x = go([out('10T10:00', 14000, P), inn('10T13:00', 14000, '김철수')]); eq('사람이 보낸 돈은 취소가 아님', say(x), [1, 0, 0]);
+  x = go([out('10T10:00', 14000, P), inn('10T13:00', 14000, '네이버페이김철수')]); eq('간편결제로 사람이 보낸 돈도 아님', say(x), [1, 0, 0]);
+  x = go([out('10T10:00', 14000, P), inn('10T13:00', 14000, '현대카드캐시백')]); eq('캐시백은 취소가 아님', say(x), [1, 0, 0]);
+  x = go([out('10T10:00', 14000, P), inn('10T13:00', 13000, H)]); eq('금액이 다르면 취소가 아님', say(x), [1, 0, 0]);
+  x = go([inn('10T09:00', 14000, H), out('10T10:00', 14000, P)]); eq('나중 결제는 취소되지 않음', say(x), [1, 0, 0]);
+  x = go([out('01T10:00', 52000, '무신사스토어'), inn('09T13:00', 52000, '무신사스토어')]); eq('같은 가게면 며칠 뒤에도 취소', say(x), [0, 1, -1]);
+  x = go([out('10T10:00', 14000, '맛나분식'), inn('12T13:00', 14000, '')]); eq('이름 없는 입금은 자동으로 지우지 않음', say(x), [1, 0, 1]);
+  x = go([N('hana', '10T10:00', '출금 14,000원', P), inn('10T13:00', 14000, H)]); eq('다른 은행이면 자동으로 지우지 않음', say(x), [1, 0, 1]);
+}
 // 금액만 같은 남의 거래를 지우거나 합치지 않음
 {
   const pay = (at, amt, who, app = 'hana') => N(app, at, `체크카드 결제 ${amt.toLocaleString('en-US')}원`, who), undo = (at, amt, who) => N('hana', at, `결제 취소 ${amt.toLocaleString('en-US')}원`, who);
@@ -296,8 +323,8 @@ load('assets.js');
   eq('일부 취소는 그 가게에서만 뺌', [l(r), r.entries[0].back], [[['무신사', 20000, false], ['수원갈비', 10000, false]], 10000]);
   r = B([pay('01T10:00', 30000, '무신사'), undo('02T10:00', 10000, '무신사'), undo('03T10:00', 5000, '무신사')]); eq('일부 취소 두 번', l(r), [['무신사', 15000, false]]);
   r = B([pay('01T12:00', 10000, '수원갈비'), undo('02T10:00', 10000, '코레일')]); eq('결제를 못 찾은 취소는 물음', [l(r)[0], r.review.length], [['수원갈비', 10000, false], 1]);
-  r = B([out('01T12:00', 10000, '행복PC중앙'), undo('02T10:00', 10000, '행복PC중앙')]); eq('은행 출금으로 온 결제의 취소', r.entries.length, 0);
-  r = B([pay('01T10:00', 9000, '이디야'), pay('01T11:00', 9000, '이디야'), undo('02T10:00', 9000, '이디야'), N('kb', '02T10:01', '결제 취소 9,000원', '이디야')]); eq('카드와 은행이 같은 취소를 따로 알려도 한 번', l(r), [['이디야', 9000, false]]);
+  r = B([out('01T12:00', 10000, '행복PC중앙'), undo('02T10:00', 10000, '행복PC중앙')]); eq('은행 출금으로 온 결제의 취소', r.entries.filter(e => !e.hidden).length, 0);
+  r = B([pay('01T10:00', 9000, '이디야'), pay('01T11:00', 9000, '이디야'), undo('02T10:00', 9000, '이디야'), N('kb', '02T10:01', '결제 취소 9,000원', '이디야')]); eq('카드와 은행이 같은 취소를 따로 알려도 한 번', l({ entries: r.entries.filter(e => !e.hidden) }), [['이디야', 9000, false]]);
   r = B([N('hana', '01T10:00', '결제 9,000원', '이디야 잔액 91,000원'), N('hana', '02T10:00', '결제 취소 3,000원', '이디야 잔액 94,000원')]); eq('일부 취소가 잔액 비교를 흔들지 않음', [r.gaps.length, tot(r)], [0, 6000]);
   r = B([pay('01T12:00', 10000, '학식당', 'hanacard'), out('01T12:03', 10000, '김민수')]); eq('결제 직후 같은 금액의 송금은 따로 묻고 셈', [l(r), tot(r)], [[['학식당', 10000, false], ['김민수', 10000, true]], 20000]);
   r = B([pay('01T12:00', 10000, '학식당', 'hanacard'), out('01T12:01', 10000, '김민수'), out('01T12:03', 10000, '학식당')]); eq('이름이 같은 출금과 먼저 짝지음', l(r).map(x => x[0]), ['학식당', '김민수']);

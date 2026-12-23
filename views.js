@@ -30,7 +30,7 @@ window.Views = S => {
 
   // ───────── 목록 ─────────
   function item(e) {
-    const ask = e.status === 'review', off = e.hidden, sub = e.move && off ? [e.by === '저축·투자' ? e.by : '계좌 이동', e.note] : off ? ['지출 아님', e.by] : ask ? ['무엇이었는지 알려주세요'] : [e.group ? `${bagOf(e.group).name} 묶음` : '', e.group && e.dir === 'in' ? '' : e.settles ? `${(find(e.settles[0]) || {}).name}에 연결` : e.category || e.by, e.dir === 'in' || e.person ? C.via(e) : '', e.owes > 0 && !e.done ? `받을 돈 ${won(e.owes)}` : '', e.back ? `${won(e.back)} 취소됨` : '', e.note];
+    const ask = e.status === 'review', off = e.hidden, sub = e.undone ? ['취소됨'] : e.move && off ? [e.by === '저축·투자' ? e.by : '계좌 이동', e.note] : off ? ['지출 아님', e.by] : ask ? ['무엇이었는지 알려주세요'] : [e.group ? `${bagOf(e.group).name} 묶음` : '', e.group && e.dir === 'in' ? '' : e.settles ? `${(find(e.settles[0]) || {}).name}에 연결` : e.category || e.by, e.dir === 'in' || e.person ? C.via(e) : '', e.owes > 0 && !e.done ? `받을 돈 ${won(e.owes)}` : '', e.back ? `${won(e.back)} 취소됨` : '', e.note];
     const amt = e.cur && !e.amount ? esc(e.cur.code + ' ' + e.cur.amount) : (e.dir === 'in' ? '+' : '') + won(e.dir === 'in' ? e.amount : e.share);
     return `<button type="button" class="it ${off ? 'off' : ''}" data-entry="${e.id}">${tile(off ? '정산' : ask ? '' : e.category)}<span class="tx"><b>${esc(e.name)}</b><small class="${ask && !off ? 'warn' : ''}">${e.fixed && !off ? '<i class="tag">고정비</i>' : ''}${esc(sub.filter(Boolean).join(' · '))}</small></span><span class="am ${e.dir === 'in' && !off ? 'in' : ''}">${amt}${e.share !== e.amount && e.dir === 'out' ? `<small>전체 ${won(e.amount)}</small>` : `<small>${e.time}</small>`}</span></button>`;
   }

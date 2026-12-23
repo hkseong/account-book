@@ -355,14 +355,24 @@
     return { ...g, list, paid, got, net };
   }
 
+  const tidy = n => String(n || '').replace(/[\s(]*FBS$/, ''); // 국민은행 알림에서 이름 뒤에 붙는 글자
   /** 두 이름이 같은 곳인지. 'same' 같음 / 'near' 한쪽이 다른 쪽을 품음 / 'unknown' 이름이 없거나 결제대행사라 모름 / '' 다름 */
   function alike(a, b) {
-    const x = keyOf(a), y = keyOf(b);
+    const x = keyOf(tidy(a)), y = keyOf(tidy(b));
     if (x && x === y) return 'same';
     if (!x || !y || PG.test(a) || PG.test(b)) return 'unknown';
     return x.length > 1 && y.length > 1 && (x.includes(y) || y.includes(x)) ? 'near' : '';
   }
   const PERSON = /^[가-힣]{2,4}$/;
+  // '취소'라는 말 없이 입금으로 돌아오는 환불. 카드사·결제대행사 이름으로 오고, 뒤에 사람 이름이 붙으면 그 사람이 보낸 돈
+  const EASY = /PAYCO|간편결제|[가-힣]페이(?!스)/i, REFUNDER = new RegExp(`카드|PAYCO|${PG.source}`, 'i');
+  const refunder = n => REFUNDER.test(n) && !/캐시백|포인트/.test(n) && !PERSON.test(n.replace(new RegExp(`(현대|하나|국민|신한|삼성|롯데|우리|농협|비씨)?(${REFUNDER.source})|[^가-힣]`, 'gi'), ''));
+  /** 이 입금이 취소된 결제의 환불일 수 있을 때, 금액이 똑같은 앞선 결제들. 이름이 같은 것 먼저, 그다음 가까운 것 */
+  function cancelCandidates(c, entries) {
+    const t = +new Date(c.at), same = e => /same|near/.test(alike(e.party, c.party)), any = c.kind === 'cancel' || !tidy(c.party) || refunder(c.party), seen = new Set();
+    return entries.filter(e => e.dir === 'out' && !e.hidden && (e.whole || e.amount) === c.amount && t >= +new Date(e.at) && t - new Date(e.at) <= 60 * DAY && (any || same(e)) && !seen.has(e.id) && seen.add(e.id))
+      .sort((a, b) => same(b) - same(a) || new Date(b.at) - new Date(a.at)).slice(0, 4).map(e => ({ id: e.id }));
+  }
 
   /** 알림(+ 가져온 과거 내역) 전체 → 가계부. sec: 증권 계좌 입출금(assets.js의 flows). 내 은행과 오간 돈을 알아보는 데만 씀.
    *  saving: 직접 적은 자산 [{ name, feed }]. feed(이체에 찍히는 글자)가 알림에 있으면 지출이 아니라 그 자산으로 간 저축 */
@@ -430,15 +440,26 @@
       }
     });
 
-    // 4) 취소는 같은 가게의 앞선 결제(체크카드는 은행 출금으로도 옴)를 지움. 일부만 취소했으면 그만큼 뺌. 가게가 다르면 지우지 않고 물음
-    const undone = [];
-    live.filter(e => e.kind === 'cancel' && e.amount && !used.has(e.id)).forEach(c => {
-      if (undone.some(x => x.app !== c.app && x.amount === c.amount && c.t - x.t <= 30 * MIN && alike(x.party, c.party))) return drop(c, '이미 뺀 취소'); // 카드와 은행이 같은 취소를 따로 알림
-      const past = live.filter(x => !used.has(x.id) && (x.kind === 'pay' || x.type === 'bank') && x.dir === 'out' && x.type !== 'manual' && x.t <= c.t && c.t - x.t <= 60 * DAY), full = past.filter(x => x.amount === c.amount), by = k => full.filter(x => alike(x.party, c.party) === k).pop();
-      const p = by('same') || by('near') || (full.length === 1 && full[0].kind === 'pay' && by('unknown'));
-      if (p) { drop(p, '취소된 결제'); drop(c, '결제 취소'); undone.push(c); return; }
-      const part = !decisions[c.id] && past.filter(x => x.amount > c.amount && alike(x.party, c.party) === 'same').pop();
-      if (part) { part.amount -= c.amount; part.back = (part.back || 0) + c.amount; part.src.push(c.id); drop(c, '일부 취소'); undone.push(c); }
+    // 4) 취소는 같은 가게의 앞선 결제(체크카드는 은행 출금으로도 옴)를 지움. 일부만 취소했으면 그만큼 뺌. 가게가 다르면 지우지 않고 물음.
+    //    지운 결제는 '취소됨'으로 남겨 두고(undo) 되돌릴 수 있게 함. decisions의 cancels: 결제 id면 그 결제를, false면 취소가 아님
+    const undone = [], undo = new Map();
+    const before = (c, win) => live.filter(x => !used.has(x.id) && !undo.has(x.id) && (x.kind === 'pay' || x.type === 'bank') && x.dir === 'out' && x.type !== 'manual' && x.t <= c.t && c.t - x.t <= win);
+    const cancel = (p, c) => { undo.set(p.id, c); drop(c, '결제 취소'); undone.push(c); };
+    live.filter(e => e.amount && !used.has(e.id) && (decisions[e.id] || {}).cancels == null).forEach(c => {
+      if (c.kind === 'cancel') {
+        if (undone.some(x => x.app !== c.app && x.amount === c.amount && c.t - x.t <= 30 * MIN && alike(x.party, c.party))) return drop(c, '이미 뺀 취소'); // 카드와 은행이 같은 취소를 따로 알림
+        const past = before(c, 60 * DAY), full = past.filter(x => x.amount === c.amount), by = k => full.filter(x => alike(x.party, c.party) === k).pop();
+        const p = by('same') || by('near') || (full.length === 1 && full[0].kind === 'pay' && by('unknown'));
+        if (p) return cancel(p, c);
+        const part = !decisions[c.id] && past.filter(x => x.amount > c.amount && alike(x.party, c.party) === 'same').pop();
+        if (part) { part.amount -= c.amount; part.back = (part.back || 0) + c.amount; part.src.push(c.id); drop(c, '일부 취소'); undone.push(c); }
+        return;
+      }
+      // '취소'라는 말이 없는 입금. 금액이 우연히 같을 수 있어 확실할 때만 지우고 나머지는 물음(cancelCandidates)
+      if (c.kind !== 'move' || c.dir !== 'in' || c.type !== 'bank' || decisions[c.id] || (!REFUNDER.test(c.party) && PERSON.test(bare(tidy(c.party)))) || KAKAO.test(c.party)) return;
+      const full = before(c, 60 * DAY).filter(x => x.amount === c.amount && x.app.startsWith(c.app) && !(x.acct && c.acct && x.acct !== c.acct) && !['group', 'hidden'].some(k => (decisions[x.id] || {})[k])), day = full.filter(x => c.t - x.t <= DAY);
+      const p = !REFUNDER.test(c.party) ? full.filter(x => /same|near/.test(alike(x.party, c.party))).pop() : refunder(c.party) && day.length === 1 && (EASY.test(day[0].party) || PG.test(day[0].party)) && day[0];
+      if (p) cancel(p, c);
     });
 
     // 5) 분류
@@ -484,6 +505,15 @@
 
     if (past.entries.length) entries = entries.concat(past.entries).sort((a, b) => new Date(a.at) - new Date(b.at));
 
+    // 취소된 결제. 내가 고른 짝은 가져온 과거 내역일 수도 있어 여기서 함께 처리
+    entries.filter(e => (decisions[e.id] || {}).cancels && e.dir === 'in' && !e.hidden).forEach(c => {
+      const p = entries.find(x => x.id === decisions[c.id].cancels && x.dir === 'out');
+      if (!p || undo.has(p.id)) { Object.assign(c, { status: 'review', ask: 'income', category: '', reason: '연결했던 결제가 사라졌어요' }); return; }
+      undo.set(p.id, c); internal.push({ ...c, why: '결제 취소' }); c.gone = true;
+    });
+    entries = entries.filter(e => !e.gone);
+    entries.filter(e => undo.has(e.id)).forEach(e => { const c = undo.get(e.id); Object.assign(e, { hidden: true, status: 'ok', ask: '', by: '결제 취소', bill: false, move: false, group: '', src: (e.src || []).concat(c.id), undone: { id: c.id, at: c.at, party: tidy(c.party) } }); });
+
     // 체크카드의 카드대금은 후불교통 요금. 지난달 버스·지하철 내역이 이미 있으면(가져온 파일) 두 번 세지 않고, 없으면(알림만 받은 달) 교통비로 셈
     entries.filter(e => e.bill && e.hidden && e.amount <= 1e5).forEach(e => {
       const last = shiftYm(e.ym, -1), rode = sum(entries.filter(x => x.ym === last && x.dir === 'out' && !x.hidden && TRANSIT.test(x.party)));
@@ -517,7 +547,7 @@
       if (left > 0) { i.share = left; i.offset = true; i.category = NET; }
     });
     const groups = bags.map(g => pool(g, entries)).filter(g => g.list.length);
-    entries.filter(e => e.ask === 'income').forEach(i => { i.candidates = settleCandidates(i, entries); });
+    entries.filter(e => e.ask === 'income').forEach(i => { i.cancels = cancelCandidates(i, entries); i.candidates = settleCandidates(i, entries).filter(x => !i.cancels.some(y => y.id === x.id)); if (i.cancels.length && i.kind !== 'cancel') i.reason = '취소된 결제가 돌아온 돈인가요?'; });
 
     return { entries, groups, internal, moves, skipped, unread, gaps, review: entries.filter(e => e.status === 'review'), asks: past.asks };
   }
@@ -580,6 +610,7 @@
     if (!e) {
       const i = book.internal.find(x => x.id === id);
       const m = book.moves.find(x => x.id === id); // 합쳐진 줄의 보낸 쪽만 알림
+      const p = book.entries.find(x => x.undone && x.undone.id === id); if (p) return { show: `${won(p.amount)} · 결제 취소`, sub: p.name };
       if (i) return { show: m && i.dir === 'out' ? `${won(i.amount)} · ${m.name}` : '', sub: '내 계좌끼리 옮긴 돈' }; // 카드 승인과 겹친 출금 등은 조용히
       return { show: book.unread.some(x => x.id === id) ? '읽지 못한 알림이에요' : '', ask: true };
     }
