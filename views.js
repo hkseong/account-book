@@ -21,7 +21,7 @@ window.Views = S => {
 
   // ───────── 목록 ─────────
   function item(e) {
-    const ask = e.status === 'review', off = e.hidden, sub = off ? ['지출 아님', e.by] : ask ? ['무엇이었는지 알려주세요'] : [e.category || e.by, e.fixed ? '고정비' : '', e.note];
+    const ask = e.status === 'review', off = e.hidden, sub = off ? ['지출 아님', e.by] : ask ? ['무엇이었는지 알려주세요'] : [e.settles ? `${(find(e.settles[0]) || {}).name}에 연결` : e.category || e.by, e.fixed ? '고정비' : '', e.owes > 0 ? `받을 돈 ${won(e.owes)}` : '', e.note];
     const amt = e.cur && !e.amount ? esc(e.cur.code + ' ' + e.cur.amount) : (e.dir === 'in' ? '+' : '') + won(e.dir === 'in' ? e.amount : e.share);
     return `<button type="button" class="it ${off ? 'off' : ''}" data-entry="${e.id}">${tile(off ? '정산' : ask ? '' : e.category)}<span class="tx"><b>${esc(e.name)}</b><small class="${ask && !off ? 'warn' : ''}">${esc(sub.filter(Boolean).join(' · '))}</small></span><span class="am ${e.dir === 'in' && !off ? 'in' : ''}">${amt}${e.share !== e.amount && e.dir === 'out' ? `<small>전체 ${won(e.amount)}</small>` : `<small>${e.time}</small>`}</span></button>`;
   }
@@ -105,19 +105,20 @@ window.Views = S => {
       const ins = p.live ? [{ title: `최근 7일 동안 ${won(w0)}`, body: w1 ? `그 전 7일보다 ${won(Math.abs(w0 - w1))} ${w0 > w1 ? '더' : '덜'} 썼어요` : '' }, ...C.insights(E, now)] : [];
       const top = {}; cur.list.forEach(e => { const o = top[e.name] = top[e.name] || { n: 0, s: 0, c: e.category }; o.n++; o.s += e.share; });
       const tops = Object.entries(top).sort((a, b) => b[1].s - a[1].s).slice(0, 5);
-      const fix = C.fixedCosts(S.book.entries, now), rec = C.recurring(S.book.entries, now), next = Object.fromEntries(rec.map(r => [r.name, r.next])), soon = rec.filter(r => !r.fixed), fm = fixedOf(S.state.ym);
+      const fix = C.fixedCosts(S.book.entries, now), fm = C.month(S.book.entries.filter(e => e.fixed), S.state.ym), paid = [...fm.list].sort((a, b) => b.share - a.share);
+      const rec = p.live ? C.recurring(S.book.entries, now) : [], due = rec.filter(r => r.fixed && C.kst(r.next).ym === p.t.ym && !paid.some(e => e.name === r.name)), soon = rec.filter(r => !r.fixed), weeks = +S.state.weeks;
       const row = (c, name, sub, am, am2) => `<div class="it">${tile(c)}<span class="tx"><b>${esc(name)}</b><small>${esc(sub)}</small></span><span class="am">${am}${am2 ? `<small>${am2}</small>` : ''}</span></div>`;
-      const from = E.length ? Math.max(Date.parse(E[0].date), Date.parse(p.t.date) - 55 * 864e5) : 0, dow = Array(7).fill(0), cnt = Array(7).fill(0);
+      const from = E.length ? Math.max(Date.parse(E[0].date), Date.parse(p.t.date) - (weeks * 7 - 1) * 864e5) : 0, dow = Array(7).fill(0), cnt = Array(7).fill(0);
       if (from) for (let d = from; d <= Date.parse(p.t.date); d += 864e5) cnt[new Date(d).getUTCDay()]++;
       C.flow(E).forEach(e => { if (Date.parse(e.date) >= from) dow[e.dow] += e.share; });
       const avg = dow.map((v, i) => cnt[i] ? v / cnt[i] : 0), dm = Math.max(...avg, 1);
       return `${demoNote()}${section(p.live ? '지난달과 비교' : `${+p.prev.slice(5)}월과 비교`, `<p class="lead">${compare(p) || '비교할 기록이 아직 없어요'}</p>${pace(cur, was, p.upto)}`)}
         ${section('분류', cats || none('아직 지출이 없어요.'))}
         ${ins.length ? section('눈에 띄는 점', ins.map(i => `<div class="note"><b>${esc(i.title)}</b>${i.body ? `<span>${esc(i.body)}</span>` : ''}</div>`).join('')) : ''}
-        ${section('고정비', fix.list.length ? `<p class="lead">${monthName(S.state.ym)}에 <b>${won(fm)}</b>, 한 달 평균 ${won(fix.total / fix.months)}이에요</p>${fold('fix', fix.list.map(f => row(f.category, f.name, next[f.name] ? `다음 ${dot(C.kst(next[f.name]).date)}쯤` : `마지막 ${dot(f.date)}`, won(f.last), f.n > 1 ? `1년 동안 ${won(f.total)}` : '')))}` : none('기숙사비, 할부, 보험, 구독처럼 정해진 돈이 여기에 모여요.'))}
+        ${section('고정비', paid.length || due.length ? `<p class="lead">${monthName(S.state.ym)}에 <b>${won(fm.total)}</b> 나갔어요${fix.list.length ? `<small>요즘 1년 한 달 평균은 ${won(fix.total / fix.months)}</small>` : ''}</p>${fold('fix', [...due.map(r => row(r.category, r.name, `${dot(C.kst(r.next).date)}쯤 나갈 예정`, won(r.amount))), ...paid.map(e => row(e.category, e.name, dot(e.date), won(e.share)))])}` : none('이 달에 나간 고정비가 없어요.'))}
         ${soon.length ? section('매달 비슷하게 나가는 돈', soon.map(r => row(r.category, r.name, `다음 ${dot(C.kst(r.next).date)}쯤`, won(r.amount))).join('')) : ''}
         ${section('많이 쓴 곳', tops.map(([n, o]) => `<button type="button" class="it" data-find="${esc(n)}">${tile(o.c)}<span class="tx"><b>${esc(n)}</b><small>${o.n}번</small></span><span class="am">${won(o.s)}</span></button>`).join('') || none('아직 지출이 없어요.'))}
-        ${section('요일별 하루 평균', `<div class="cols">${[1, 2, 3, 4, 5, 6, 0].map(i => `<div class="${avg[i] === dm ? 'on' : ''}"><span>${short(Math.round(avg[i]))}</span><i style="height:${Math.max(2, avg[i] / dm * 84).toFixed(0)}px"></i><span>${DOW[i]}</span></div>`).join('')}</div>`, '<small>최근 8주</small>')}`;
+        ${section('요일별 하루 평균', `<div data-seg="weeks"></div><div class="cols">${[1, 2, 3, 4, 5, 6, 0].map(i => `<div class="${avg[i] === dm ? 'on' : ''}"><span>${short(Math.round(avg[i]))}</span><i style="height:${Math.max(2, avg[i] / dm * 84).toFixed(0)}px"></i><span>${DOW[i]}</span></div>`).join('')}</div>`, '<small>오늘까지</small>')}`;
     },
   };
   const fold = (key, rows, n = 5) => S.state.open[key] || rows.length <= n + 1 ? rows.join('') : rows.slice(0, n).join('') + `<button type="button" class="more" data-more="${key}">${rows.length - n}개 더 보기</button>`;
@@ -131,7 +132,7 @@ window.Views = S => {
   }
 
   // ───────── 자산 ─────────
-  const LINES = [['all', '전체'], ['invest', '투자'], ['reserve', '비상금']], SPANS = [['90', '3개월'], ['365', '1년'], ['0', '처음부터']];
+  const LINES = [['all', '전체'], ['invest', '투자'], ['reserve', '비상금']], SPANS = [['90', '3개월'], ['365', '1년'], ['0', '전체']], WEEKS = [['4', '4주'], ['8', '8주'], ['12', '12주'], ['26', '반년'], ['52', '1년']];
   const pct = v => `${v < 0 ? '−' : '+'}${Math.abs(v * 100).toFixed(1)}%`, signed = v => `${v < 0 ? '−' : '+'}${won(Math.abs(v))}`;
   /** 늘어난 돈을 모은 돈과 투자로 번 돈으로 나눔 */
   const split = (d, gain) => S.sec ? `${signed(d - gain)} 모으고, 투자로 ${won(Math.abs(gain))} ${gain >= 0 ? '벌었어요' : '잃었어요'}`.replace(/^\+/, '').replace(/^−(.*?) 모으고/, '$1 꺼내 쓰고') : '';
@@ -189,5 +190,5 @@ window.Views = S => {
     return l.map(ym => `<button type="button" role="menuitemradio" aria-checked="${ym === S.state.ym}" data-ym="${ym}"><span>${monthName(ym)}</span><small>${won(C.month(pool(), ym).total)}</small></button>`).join('');
   }
 
-  return { josa, pages: { home, report, assets, find: search }, category, months, item, days, todo, find, hover: () => hover, esc, today, dayName, dot, monthName, short, firstYm, LINES, SPANS };
+  return { josa, pages: { home, report, assets, find: search }, category, months, item, days, todo, find, hover: () => hover, esc, today, dayName, dot, monthName, short, firstYm, LINES, SPANS, WEEKS };
 };

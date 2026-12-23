@@ -29,6 +29,11 @@
   down = true; const at = left(); $('.todo').click(); await wait(500); $('#dlg .acts2 [data-hide]').click(); ok('실패 전 반영', left() === at - 1); await wait(500); ok('실패하면 원래대로', left() === at && /저장하지 못해서/.test($('#toast').textContent)); down = false; $('.x').click(); await wait(500);
   // 직접 적기
   $('[data-act=add]').click(); await wait(300); const set = (q, v) => { $(q).value = v; $(q).dispatchEvent(new Event('input', { bubbles: true })); }; set('#mAmt', '12345'); ok('쉼표', $('#mAmt').value === '12,345'); $('[data-act=saveManual]').click(); ok('빠진 칸 알림', /어디에서/.test($('.err').textContent)); set('#mName', '시험가게'); set('#mTime', '00:00'); $('#dlg [data-fc="식비"]').click(); $('[data-act=saveManual]').click(); await wait(2200); if ($('#dlg').open) out.push('  시트: ' + $('.err').textContent); ok('직접 적기 저장', !$('#dlg').open && [...document.querySelectorAll('.it b')].some(b => b.textContent === '시험가게'));
+  // 대신 낸 결제에 받은 돈 잇기
+  const meal = [...document.querySelectorAll('.it')].find(b => /수원갈비/.test(b.textContent) && /96,000/.test(b.textContent)); ok('대신 낸 결제 찾기', !!meal);
+  meal.click(); await wait(350); $('[data-link]').click(); await wait(350); const p72 = $('[data-pick][data-amt="72000"]'); ok('받은 돈 후보', !!p72); p72.click(); ok('고르면 내 몫 계산', /24,000/.test($('#got').textContent)); $('[data-act=saveLink]').click(); await wait(700);
+  const linked = () => [...document.querySelectorAll('.it')].find(b => /수원갈비/.test(b.textContent) && /전체 96,000/.test(b.textContent)); ok('내 몫만 지출', linked() && /24,000/.test(linked().textContent)); if ($('#dlg').open) { $('.x').click(); await wait(500); }
+  linked().click(); await wait(350); $('[data-link]').click(); await wait(350); $('[data-pick][data-amt="72000"]').click(); $('[data-act=saveLink]').click(); await wait(700); ok('연결 풀기', !linked()); if ($('#dlg').open) { $('.x').click(); await wait(500); }
   for (const t of ['report', 'assets', 'home']) { $(`#tabs>button[data-k=${t}]`).click(); await wait(500); ok('탭 ' + t, document.body.dataset.tab === t && document.documentElement.scrollWidth <= innerWidth); }
   restore(); window.result = out; document.title = out.some(x => x.startsWith('FAIL')) ? '실패' : '통과';
 })().catch(e => { window.restore_ && restore_(); window.result = [...(window.log_ || []), 'FAIL ' + e.stack, document.querySelector('#sheet').textContent.slice(0, 200)]; });

@@ -171,13 +171,14 @@
   /** 받은 돈이 어느 결제의 정산인지 후보를 고름. 확정은 하지 않음 */
   function settleCandidates(income, entries) {
     const t = +new Date(income.at);
-    return entries.filter(e => e.dir === 'out' && !e.hidden && e.share >= income.amount && t > +new Date(e.at) && t - new Date(e.at) <= 14 * DAY && !e.person)
+    return entries.filter(e => e.dir === 'out' && !e.hidden && (e.split ? e.owes : e.share) >= income.amount && t > +new Date(e.at) && t - new Date(e.at) <= 14 * DAY && !e.person)
       .map(e => {
         const days = (t - new Date(e.at)) / DAY;
         let fit = 0, note = '';
-        for (let k = 2; k <= 10; k++) {
+        if (e.split && Math.abs(income.amount - e.share) <= Math.max(10, e.share * 0.01)) { fit = 1; note = '나눈 금액과 같아요'; }
+        for (let k = 2; k <= 30; k++) {
           const one = e.amount / k;
-          for (let j = 1; j < k; j++) { // j명 몫을 받은 경우. 10원·100원 단위 반올림 허용
+          for (let j = 1; j < (k > 10 ? 2 : k); j++) { // j명 몫을 받은 경우. 10원·100원 단위 반올림 허용
             if (Math.abs(income.amount - one * j) <= Math.max(10, one * j * 0.01)) { const s = 1 / (1 + (k - 2) * 0.12 + (j - 1) * 0.1); if (s > fit) { fit = s; note = `${k}명 중 ${j}명 몫`; } }
           }
         }
@@ -251,7 +252,7 @@
       if (d.hidden) return hide('제외함');
       if (d.settles) { x.settles = d.settles; return cat('정산', '정산'); }
       if (d.income) return cat('수입', '직접 지정');
-      if (d.category) return cat(d.category, '직접 지정');
+      if (d.category) { if (!r.out && d.category === NET) x.offset = true; return cat(d.category, '직접 지정'); }
       const c = classify(r.n, r.amt, k.hour, rules, dir, r.at);
       if (c.rule) {
         if (c.name && !d.name) x.name = c.name;
@@ -379,6 +380,7 @@
       if (e.dir === 'in') {
         if (d.settles) { x.settles = d.settles; x.by = '정산'; x.category = '정산'; return x; }
         if (d.income) { x.category = '수입'; x.by = '직접 지정'; return x; }
+        if (d.category === NET) { x.category = NET; x.by = '직접 지정'; x.offset = true; return x; }
         if (e.kind === 'pay') { x.category = '수입'; x.by = '직접 입력'; return x; }
         if (/급여|월급|장학|연구비|인건비|이자/.test(e.party)) { x.category = '수입'; x.by = '이름으로 추정'; return x; }
         const c = classify(e.party, e.amount, k.hour, rules, 'in', e.at);
@@ -425,13 +427,18 @@
 
     entries.forEach(e => { const f = (decisions[e.id] || {}).fixed; e.fixed = f != null ? f : e.fixed != null ? e.fixed : isFixed(e); });
 
-    // 6) 확정된 정산은 원래 결제의 내 몫에서 뺌
-    const byId = {}; entries.forEach(e => { byId[e.id] = e; });
+    // 6) 받은 돈을 이어 둔 결제에 채움. 미리 걷은 돈도, 여러 결제에 걸친 돈도 됨(오래된 결제부터).
+    //    내 몫을 정해 둔 결제는 나머지(받을 돈)만 채우고, 아니면 받은 만큼 내 몫이 줄어듦. 다 채우고 남은 돈은 '송금·정산'에서 뺌
+    const byId = {}; entries.forEach(e => { byId[e.id] = e; if (e.dir === 'out') { if (e.share === e.amount) e.split = false; e.owes = e.split ? e.amount - e.share : 0; } });
     entries.filter(e => e.settles).forEach(i => {
-      const p = byId[i.settles];
-      if (!p) { i.status = 'review'; i.ask = 'income'; i.reason = '연결했던 결제가 사라졌어요'; delete i.settles; i.category = ''; return; }
-      const cut = Math.min(p.share, i.amount); p.share -= cut; p.settled.push({ id: i.id, amount: i.amount, name: i.name });
-      i.over = i.amount - cut;
+      const to = [].concat(i.settles).map(id => byId[id]).filter(p => p && p.dir === 'out').sort((a, b) => new Date(a.at) - new Date(b.at));
+      if (!to.length) { i.status = 'review'; i.ask = 'income'; i.reason = '연결했던 결제가 사라졌어요'; delete i.settles; i.category = ''; return; }
+      i.settles = to.map(p => p.id); let left = i.amount;
+      to.forEach(p => {
+        const cut = Math.min(p.split ? p.owes : p.share, left); if (!cut) return;
+        left -= cut; if (p.split) p.owes -= cut; else p.share -= cut; p.settled.push({ id: i.id, amount: cut, name: i.name });
+      });
+      if (left > 0) { i.share = left; i.offset = true; i.category = NET; }
     });
     entries.filter(e => e.ask === 'income').forEach(i => { i.candidates = settleCandidates(i, entries); });
 
@@ -455,7 +462,7 @@
   // ───────── 분석 ─────────
   const spend = entries => entries.filter(e => e.dir === 'out' && !e.hidden && e.share > 0);
   /** 지출 + 돌려받은 돈(음수). 합계는 이걸로 계산 */
-  const flow = entries => spend(entries).concat(entries.filter(e => e.offset && !e.hidden).map(e => ({ ...e, share: -e.amount })));
+  const flow = entries => spend(entries).concat(entries.filter(e => e.offset && !e.hidden).map(e => ({ ...e, share: -e.share })));
   const sum = a => a.reduce((s, e) => s + e.share, 0);
   const median = a => { const s = [...a].sort((x, y) => x - y), n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : 0; };
 

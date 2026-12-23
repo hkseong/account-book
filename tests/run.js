@@ -102,6 +102,16 @@ eq('페이 결제와 은행 출금 짝', brief(B([N('hana', '01T12:00', '출금 
   eq('확정 전엔 지출 그대로', Core.sum(Core.spend(r.entries)), 48000);
   const c = B(raws, [], { back: { settles: 'meal' } });
   eq('정산 확정 → 내 몫만 지출', [Core.sum(Core.spend(c.entries)), c.review.length], [12000, 0]);
+  { // 대신 낸 결제: 미리 걷은 돈, 여러 명, 여러 결제
+    const R = (id, at, a) => ({ id, at: `2026-07-${at}:00+09:00`, t: a < 0 ? '지출' : '이체', c: a < 0 ? '여행/숙박' : '이체', s: '', n: a < 0 ? '가짜펜션' + id : '김*' + id, a, p: '카카오페이 머니' });
+    const pot = [R('a', '10T10:00', 40000), R('b', '10T11:00', 40000), R('c', '10T12:00', 40000), R('p', '12T10:00', -100000), R('q', '13T10:00', -50000)], go = dec => Core.build([], [], dec, pot), get = (r, id) => r.entries.find(e => e.id === id), tot = r => Core.month(r.entries, '2026-07').total;
+    const one = go({ a: { settles: 'p' }, b: { settles: 'p' }, c: { settles: 'p' } });
+    eq('미리 걷은 돈도 채우고, 남은 돈은 정산에서 뺌', [get(one, 'p').share, get(one, 'c').share, Core.month(one.entries, '2026-07').cats.find(c => c.name === Core.NET).total], [0, 20000, -20000]);
+    eq('이어도 합계는 그대로', [tot(go({})), tot(one)], [30000, 30000]);
+    const two = go({ a: { settles: 'p' }, b: { settles: 'p' }, c: { settles: ['q', 'p'] } }); eq('남은 돈은 다음 결제로', [get(two, 'p').share, get(two, 'q').share, tot(two)], [0, 30000, 30000]);
+    const cut = go({ p: { category: '여가', share: 25000 }, a: { settles: 'p' } }); eq('내 몫을 정했으면 받을 돈만 줄어듦', [get(cut, 'p').share, get(cut, 'p').owes], [25000, 35000]);
+    const adv = B([N('kb', '01T10:00', '입금 40,000원', '김하나', 'in1')], [], { in1: { category: Core.NET } }); eq('미리 걷은 돈으로 표시', [adv.review.length, Core.sum(Core.flow(adv.entries))], [0, -40000]);
+  }
   eq('정산을 결제 제외 뒤에도 깨지지 않음', B(raws.slice(1), [], { back: { settles: 'meal' } }).review.length, 1);
 }
 eq('송금은 용도를 물음', B([N('kakaopay', '01T19:00', '카카오페이', '김민수님에게 12,000원을 보냈어요')]).review[0].ask, 'send');

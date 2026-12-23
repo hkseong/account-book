@@ -44,6 +44,7 @@ window.Sheets = (S, V) => {
   const rawOf = r => [r.title, r.subtitle, r.body].filter(Boolean).join('\n');
   const rawText = e => e.src.map(id => S.data.raws.find(r => r.id === id)).filter(r => r && r.app !== 'manual').map(r => `[${C.APPS[r.app].name}]\n${rawOf(r)}`).join('\n\n');
   const rawBox = t => t ? `<details class="rawbox"><summary>받은 알림 보기</summary><div class="raw">${esc(t)}</div></details>` : '';
+  const navTo = (attr, title, sub) => `<button type="button" class="nav" ${attr}><span><b>${title}</b>${sub ? `<small>${sub}</small>` : ''}</span>${svg('next')}</button>`;
   const digits = v => +String(v).replace(/[^\d]/g, '');
   const press = (sel, el) => sheet.querySelectorAll(sel).forEach(b => b.setAttribute('aria-pressed', b === el));
   const dec = (id, patch) => ({ type: 'decide', id, value: { ...(S.data.decisions[id] || {}), ...patch } });
@@ -68,7 +69,7 @@ window.Sheets = (S, V) => {
     if (e.ask === 'amount') return top(amountOf(e), e.name, sub) + `<button type="button" class="primary" data-entry="${e.id}">원화 금액 적기</button>`;
     if (e.ask === 'income') {
       const c = (e.candidates || []).map(x => ({ ...x, e: find(x.id) })).filter(x => x.e).slice(0, 3);
-      return top(amountOf(e), e.name, sub) + (c.length ? `<div class="lb">이 결제의 정산인가요?</div>${c.map(x => `<button type="button" class="cand" data-settle="${e.id}" data-to="${x.id}"><span><b>${esc(x.e.name)}</b><small>${dayName(x.e.date)}${x.note ? ' · ' + x.note : ''}</small></span><span class="am">${won(x.e.amount)}<small>내 몫 ${won(x.e.share - e.amount)}</small></span></button>`).join('')}` : '') + `<div class="acts2"><button type="button" class="second" data-entry="${e.id}">다른 결제 찾기</button><button type="button" class="second" data-income="${e.id}">수입이에요</button><button type="button" class="second" data-hide="${e.id}">내 돈을 옮긴 거예요</button></div>`;
+      return top(amountOf(e), e.name, sub) + (c.length ? `<div class="lb">이 결제의 정산인가요?</div>${c.map(x => `<button type="button" class="cand" data-settle="${e.id}" data-to="${x.id}"><span><b>${esc(x.e.name)}</b><small>${dayName(x.e.date)}${x.note ? ' · ' + x.note : ''}</small></span><span class="am">${won(x.e.amount)}<small>${x.e.split ? '받을 돈 ' + won(x.e.owes) : '내 몫 ' + won(x.e.share - e.amount)}</small></span></button>`).join('')}` : '') + `<div class="acts2"><button type="button" class="second" data-entry="${e.id}">다른 결제 찾기</button><button type="button" class="second" data-early="${e.id}">미리 걷은 돈이에요</button><button type="button" class="second" data-income="${e.id}">수입이에요</button><button type="button" class="second" data-hide="${e.id}">내 돈을 옮긴 거예요</button></div>`;
     }
     const ok = e.status !== 'review';
     return top(amountOf(e), e.name, sub) + cats(ok ? e.category : '', `id="${e.id}" data-quick`, e.guess) + `<div class="acts2"><button type="button" class="second" data-hide="${e.id}">지출 아님</button><button type="button" class="second" data-entry="${e.id}">자세히 적기</button></div>`;
@@ -112,18 +113,45 @@ window.Sheets = (S, V) => {
     form = { id, cat: e.category, scope: pg || mix ? 'near' : 'all', time: false, canRule };
     const raw = rawBox(rawText(e)), when = `${dayName(e.date)} ${e.time}`;
     if (e.dir === 'in') {
-      const l = S.book.entries.filter(x => x.dir === 'out' && !x.hidden && x.share > 0 && x.at < e.at).slice(-25).reverse();
-      return show('받은 돈', top('+' + won(e.amount), e.name, when) + (e.settles ? `<p class="say2"><b>${esc((find(e.settles) || {}).name)}</b> 결제의 정산으로 이어 뒀어요.</p><button type="button" class="second" data-act="undo">연결 풀기</button>` : `<div class="acts2">${e.status === 'review' ? `<button type="button" class="second" data-income="${id}">수입이에요</button>` : ''}<button type="button" class="second" data-hide="${id}">내 돈을 옮긴 거예요</button></div><div class="lb">어느 결제의 정산인가요?</div>${l.map(x => `<button type="button" class="cand" data-settle="${id}" data-to="${x.id}"><span><b>${esc(x.name)}</b><small>${dayName(x.date)}</small></span><span class="am">${won(x.share)}</span></button>`).join('') || '<p class="sub">앞선 결제가 없어요.</p>'}`) + `<div class="err"></div>${raw}`);
+      const gap = x => Math.abs(new Date(x.at) - new Date(e.at)), l = S.book.entries.filter(x => x.dir === 'out' && !x.hidden && (x.share > 0 || x.owes > 0) && gap(x) < 31 * 864e5).sort((a, b) => gap(a) - gap(b)).slice(0, 25);
+      return show('받은 돈', top('+' + won(e.amount), e.name, when) + (e.settles ? `<p class="say2"><b>${esc(e.settles.map(k => (find(k) || {}).name).join(', '))}</b> 결제의 정산으로 이어 뒀어요.${e.share < e.amount ? ` 채우고 남은 ${won(e.share)}은 송금·정산에서 빼고 있어요.` : ''}</p><button type="button" class="second" data-act="undo">연결 풀기</button>` : `<div class="acts2">${e.status === 'review' ? `<button type="button" class="second" data-income="${id}">수입이에요</button>` : ''}<button type="button" class="second" data-hide="${id}">내 돈을 옮긴 거예요</button></div><div class="lb">어느 결제의 정산인가요?</div>${l.map(x => `<button type="button" class="cand" data-settle="${id}" data-to="${x.id}"><span><b>${esc(x.name)}</b><small>${dayName(x.date)}</small></span><span class="am">${won(x.share)}</span></button>`).join('') || '<p class="sub">한 달 안에 쓴 결제가 없어요.</p>'}`) + `<div class="err"></div>${raw}`);
     }
-    const settled = e.settled.length;
+    const got = e.settled.reduce((s, x) => s + x.amount, 0);
     show('내역', top(amountOf(e), '', [when, e.pay || C.APPS[e.app].name, e.months ? `${e.months}개월 할부` : '', e.hidden ? `지출 아님, ${e.by}` : e.by].filter(Boolean).join(' · '))
       + (!e.amount || e.cur ? field('fAmt', '원화 금액', `inputmode="numeric" value="${e.amount || ''}"`) : '') + field('fName', '이름', `value="${esc(e.name)}"`)
       + `<div class="lb">분류</div><div id="fCats">${cats(form.cat, 'fc')}</div>`
-      + (e.amount ? field('fShare', '내 몫', `inputmode="numeric" value="${e.share.toLocaleString()}" ${settled ? 'disabled' : ''}`, settled ? e.settled.map(s => `<p class="sub">${esc(s.name)}에게 ${won(s.amount)} 받았어요 <button type="button" class="link" data-unlink="${s.id}">연결 풀기</button></p>`).join('') : chips([[1, '전부 내 돈'], [2, '2명'], [3, '3명'], [4, '4명'], [5, '5명']], e.share === e.amount ? 1 : 0, 'split')) : '')
+      + (e.amount ? field('fShare', '내 몫', `inputmode="numeric" value="${e.share.toLocaleString()}"`, `<div class="people">${chips([[1, '전부 내 돈']], e.share === e.amount ? 1 : 0, 'split').replace(' wrap', '')}<input class="field" id="fPeople" inputmode="numeric" maxlength="3" placeholder="16" aria-label="나눈 사람 수"><span class="sub">명이 똑같이 나눔</span></div>`)
+        + navTo(`data-link="${id}"`, got ? `${new Set(e.settled.map(s => s.id)).size}번 받은 돈 ${won(got)}` : '받은 돈 연결하기', e.owes > 0 ? `아직 받을 돈 ${won(e.owes)}` : got ? '눌러서 고치거나 풀 수 있어요' : '대신 냈다면 미리 걷은 돈, 나중에 받은 돈을 이어요') : '')
       + field('fNote', '메모', `value="${esc(e.note)}"`)
       + `<div class="group">${e.amount ? toggle('fFix', '고정비로 보기', e.fixed) : ''}${canRule ? toggle('fRule', `‘${esc(e.party)}’ 다음에도 이대로 적기`, e.status === 'review' && !mix) : ''}</div>`
       + (canRule ? `<div id="fScope" ${e.status === 'review' && !mix ? '' : 'hidden'}><div class="chips wrap">${[['near', `${won(e.amount)} 안팎만`], ['all', '금액 상관없이']].map(([k, n]) => `<button type="button" data-scope="${k}" aria-pressed="${form.scope === k}">${n}</button>`).join('')}<button type="button" data-time aria-pressed="false">${(e.hour + 22) % 24}~${(e.hour + 2) % 24}시만</button></div>${pg ? '<p class="sub">결제대행사 이름이라 다른 가게도 같은 이름으로 올 수 있어요.</p>' : mix ? '<p class="sub">이 조건에 맞으면 더 묻지 않아요. 늘 같은 걸 살 때만 켜주세요.</p>' : ''}</div>` : '')
       + `<div class="err"></div><button type="button" class="primary" data-act="saveEntry">저장</button>${e.hidden ? '<button type="button" class="second" data-act="undo">처음 상태로 되돌리기</button>' : `<button type="button" class="second" data-hide="${id}">지출에서 빼기</button>`}${raw}`);
+  }
+  // ───────── 대신 낸 결제에 받은 돈 잇기 ─────────
+  const linksOf = x => [].concat((S.data.decisions[x.id] || {}).settles || []);
+  function link(id) {
+    const e = find(id), T = +new Date(e.at), keep = flow, away = x => new Date(x.at) - T;
+    const l = S.book.entries.filter(x => x.dir === 'in' && (linksOf(x).includes(id) || ((x.offset || x.settles || x.ask === 'income' || x.by === '확인 전') && away(x) > -31 * 864e5 && away(x) < 62 * 864e5)));
+    const used = x => S.book.entries.reduce((s, o) => s + (o.id === id ? 0 : (o.settled || []).reduce((t, k) => t + (k.id === x.id ? k.amount : 0), 0)), 0);
+    const by = new Map(); l.forEach(x => by.set(x.amount, (by.get(x.amount) || 0) + 1));
+    form = { id, link: new Map(l.map(x => [x.id, x.amount - used(x)])), was: new Set(l.filter(x => linksOf(x).includes(id)).map(x => x.id)), on: new Set() }; form.was.forEach(k => form.on.add(k));
+    open('받은 돈 연결', top(won(e.amount), e.name, `${dayName(e.date)} ${e.time}`) + `<div class="got" id="got"></div>`
+      + ([...by].some(([, n]) => n > 2) ? `<div class="lb">같은 금액은 한꺼번에</div><div class="chips wrap">${[...by].filter(([, n]) => n > 2).sort((a, b) => b[1] - a[1]).map(([a, n]) => `<button type="button" data-same="${a}" aria-pressed="false">${won(a)} × ${n}</button>`).join('')}</div>` : '')
+      + `<div class="lb">받은 돈</div>${l.map(x => { const left = form.link.get(x.id), others = linksOf(x).filter(k => k !== id && find(k)); return `<button type="button" class="cand" data-pick="${x.id}" data-amt="${x.amount}" aria-pressed="false"><span><b>${esc(x.name)}</b><small>${dayName(x.date)}${others.length ? ` · ${esc(find(others[0]).name)}에 연결됨` : ''}</small></span><span class="am">${won(x.amount)}${others.length ? `<small>남은 돈 ${won(left)}</small>` : ''}</span></button>`; }).join('') || '<p class="sub">앞 한 달, 뒤 두 달 안에 받은 돈이 없어요.</p>'}<div class="err"></div><button type="button" class="primary" data-act="saveLink">저장</button>`);
+    flow = keep; tally();
+  }
+  function tally() {
+    const e = find(form.id), sum = [...form.on].reduce((s, k) => s + form.link.get(k), 0), need = e.split ? e.amount - e.share : e.amount, used = Math.min(sum, need);
+    $('got').innerHTML = `<span>받은 돈<b>${won(sum)}</b></span><span>내 몫<b>${won(e.split ? e.share : e.amount - used)}</b></span>${sum > need ? `<span>남는 돈<b>${won(sum - need)}</b></span>` : `<span>받을 돈<b>${e.split ? won(need - used) : '-'}</b></span>`}`;
+    sheet.querySelectorAll('[data-pick]').forEach(b => b.setAttribute('aria-pressed', form.on.has(b.dataset.pick)));
+    sheet.querySelectorAll('[data-same]').forEach(b => b.setAttribute('aria-pressed', [...sheet.querySelectorAll(`[data-amt="${b.dataset.same}"]`)].every(x => form.on.has(x.dataset.pick))));
+  }
+  function saveLink() {
+    const items = [...form.link.keys()].filter(k => form.on.has(k) !== form.was.has(k)).map(k => {
+      const { settles, ...rest } = S.data.decisions[k] || {}, to = [].concat(settles || []).filter(x => x !== form.id && find(x)); if (form.on.has(k)) to.push(form.id);
+      const value = { ...rest, ...(to.length ? { settles: to.length > 1 ? to : to[0] } : {}) }; return { type: 'decide', id: k, value: Object.keys(value).length ? value : null };
+    });
+    if (items.length) S.commit(items, form.on.size ? `받은 돈 ${form.on.size}건을 이었어요` : '연결을 풀었어요'); step();
   }
   function saveEntry() {
     const e = find(form.id); if (!form.cat || form.cat === '정산') return fail('분류를 골라주세요.');
@@ -188,7 +216,7 @@ window.Sheets = (S, V) => {
   async function clearOld() { try { await S.importClear(); close(); S.toast('가져온 내역을 지웠어요'); } catch (e) { fail(e.message); } }
 
   // ───────── 설정 ─────────
-  const nav = (act, title, sub) => `<button type="button" class="nav" data-act="${act}"><span><b>${title}</b>${sub ? `<small>${sub}</small>` : ''}</span>${svg('next')}</button>`;
+  const nav = (act, title, sub) => navTo(`data-act="${act}"`, title, sub);
   function settings() {
     const last = S.data.raws.filter(r => r.app !== 'manual').slice(-1)[0], can = 'pushManager' in window && 'Notification' in window;
     open('설정', `${S.demo ? '<p class="say2">지금은 지어낸 예시를 보여드리고 있어요. 서버를 연결하면 내 가계부가 열려요.</p>' : ''}<div class="group">${S.demo ? '' : can ? toggle('sPush', '결제 알림 받기', S.pushed()) : ''}${nav('server', '서버 연결', S.demo ? '아직 연결하지 않았어요' : last ? `마지막 알림 ${dayName(C.kst(last.at).date)} ${C.kst(last.at).time}` : '아직 받은 알림이 없어요')}${nav('rules', '기억한 분류', `${S.data.rules.length}개`)}${nav('importer', '과거 내역 가져오기', S.data.old && S.data.old.length ? `${S.data.old.length.toLocaleString()}건 가져옴` : '뱅크샐러드 엑셀')}</div><div class="err"></div>${S.demo || can ? '' : '<p class="sub">결제 알림은 아이폰 홈 화면에 추가한 앱에서 켤 수 있어요.</p>'}`);
@@ -212,7 +240,10 @@ window.Sheets = (S, V) => {
     if (d.settle) return one([{ type: 'decide', id: d.settle, value: { settles: d.to } }], '정산으로 이었어요');
     if (d.income) return one([{ type: 'decide', id: d.income, value: { income: true } }], '수입으로 적었어요');
     if (d.hide) return one([dec(d.hide, { hidden: true })], '지출에서 뺐어요');
-    if (d.unlink) return one([{ type: 'decide', id: d.unlink, value: null }], '연결을 풀었어요');
+    if (d.early) return one([{ type: 'decide', id: d.early, value: { category: C.NET } }], '쓴 돈에서 뺐어요. 나중에 결제에서 이을 수 있어요');
+    if (d.link) { link(d.link); return true; }
+    if (d.pick) { form.on.has(d.pick) ? form.on.delete(d.pick) : form.on.add(d.pick); tally(); return true; }
+    if (d.same) { const on = b.getAttribute('aria-pressed') !== 'true'; sheet.querySelectorAll(`[data-amt="${d.same}"]`).forEach(x => on ? form.on.add(x.dataset.pick) : form.on.delete(x.dataset.pick)); tally(); return true; }
     if (d.delrule) { S.save([{ type: 'rule', id: d.delrule, value: null }], '지웠어요', rules); return true; }
     if (d.quick) { quickSave(d.id, d.quick); return true; }
     if (d.gamt) { const same = S.state.gamt && S.state.gamt.key === d.g && S.state.gamt.amt === +d.gamt; S.state.gamt = same ? null : { key: d.g, amt: +d.gamt }; press('[data-gamt]', same ? null : b); return true; }
@@ -222,11 +253,12 @@ window.Sheets = (S, V) => {
     if (d.kind) { form.group = d.kind; press('[data-kind]', b); return true; }
     if (d.scope) { form.scope = d.scope; press('[data-scope]', b); return true; }
     if ('time' in d) { form.time = !form.time; b.setAttribute('aria-pressed', form.time); return true; }
-    if (d.split) { $('fShare').value = Math.round(find(form.id).amount / d.split).toLocaleString(); press('[data-split]', b); return true; }
+    if (d.split) { $('fShare').value = Math.round(find(form.id).amount / d.split).toLocaleString(); press('[data-split]', b); $('fPeople').value = ''; return true; }
     return false;
   }
   sheet.addEventListener('input', ev => {
     const t = ev.target; if (t.id === 'fRule') $('fScope').hidden = !t.checked;
+    if (t.id === 'fPeople') { const n = digits(t.value); if (n > 0) { $('fShare').value = Math.round(find(form.id).amount / n).toLocaleString(); press('[data-split]', null); } }
     if (t.inputMode === 'numeric' && t.type !== 'password') { const n = digits(t.value); t.value = n ? n.toLocaleString() : ''; } // 쓰면서 세 자리마다 쉼표
   });
   sheet.addEventListener('change', async ev => {
@@ -234,6 +266,6 @@ window.Sheets = (S, V) => {
     if (ev.target.id === 'sPush') { const t = ev.target; t.disabled = true; fail(t.checked ? '켜고 있어요…' : ''); try { await S.push(t.checked); fail(''); S.toast(t.checked ? '결제 알림을 켰어요' : '결제 알림을 껐어요'); } catch (e) { t.checked = !t.checked; fail(e.message); } t.disabled = false; }
   });
   const setDir = k => { form.dir = k; $('mCats').hidden = k === 'in'; };
-  const acts = { close, later, add, settings, rules, server, importer, runImport, askClear, clearOld, connect, saveEntry, saveManual, saveOwn, review: () => review(), dropOwn: () => S.save([{ type: 'asset', id: form.own, value: null }], '지웠어요'), undo: () => { S.commit([{ type: 'decide', id: form.id, value: null }], '되돌렸어요'); step(); } };
+  const acts = { close, later, add, settings, rules, server, importer, runImport, askClear, clearOld, connect, saveEntry, saveLink, saveManual, saveOwn, review: () => review(), dropOwn: () => S.save([{ type: 'asset', id: form.own, value: null }], '지웠어요'), undo: () => { S.commit([{ type: 'decide', id: form.id, value: null }], '되돌렸어요'); step(); } };
   return { open, close, click, acts, quick, edit, own, category, setDir, fail, isOpen: () => dlg.open && !moving };
 };

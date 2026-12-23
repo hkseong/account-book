@@ -5,7 +5,7 @@
   const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} } };
   const now = () => Date.now(), today = () => C.kst(now()), calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   const S = { api: store.get('abApi') || '', data: { raws: [], rules: [], decisions: {} }, book: null, worth: null, sec: null, secErr: '', waiting: false,
-    state: { tab: 'home', ym: today().ym, q: '', cat: '', line: 'all', span: '365', nofix: store.get('abNofix') || '', cal: store.get('abCal') || '', open: {} } };
+    state: { tab: 'home', ym: today().ym, q: '', cat: '', line: 'all', span: '365', weeks: store.get('abWeeks') || '8', nofix: store.get('abNofix') || '', cal: store.get('abCal') || '', open: {} } };
   let pin = store.get('abPin') || ''; S.demo = !S.api; const st = S.state;
 
   // ───────── 서버 ─────────
@@ -90,7 +90,7 @@
   const sheets = S.sheets = Sheets(S, V);
 
   // 버튼 묶음은 화면을 다시 그려도 같은 요소를 다시 꽂아야 유리 상자가 미끄러짐
-  const SEG = { fix: [[['', '전체'], ['1', '고정비 빼고']], () => st.nofix, k => { st.nofix = k; store.set('abNofix', k || null); render(); }, '고정비'], line: [V.LINES, () => st.line, k => { st.line = k; render(); }, '자산 종류'], span: [V.SPANS, () => st.span, k => { st.span = k; render(); }, '기간'], dir: [[['out', '쓴 돈'], ['in', '받은 돈']], () => 'out', k => sheets.setDir(k), '종류'] };
+  const SEG = { fix: [[['', '전체'], ['1', '고정비 빼고']], () => st.nofix, k => { st.nofix = k; store.set('abNofix', k || null); render(); }, '고정비'], line: [V.LINES, () => st.line, k => { st.line = k; render(); }, '자산 종류'], span: [V.SPANS, () => st.span, k => { st.span = k; render(); }, '기간'], weeks: [V.WEEKS, () => st.weeks, k => { st.weeks = k; store.set('abWeeks', k); render(); }, '몇 주 평균'], dir: [[['out', '쓴 돈'], ['in', '받은 돈']], () => 'out', k => sheets.setDir(k), '종류'] };
   const segEls = {};
   function mountSegs(root) {
     root.querySelectorAll('[data-seg]').forEach(p => {
@@ -188,6 +188,9 @@
     const r = p.getBoundingClientRect(), i = Math.max(0, Math.min(h.n - 1, Math.round((ev.clientX - r.left) / r.width * (h.n - 1)))), x = i / Math.max(1, h.n - 1);
     cross.setAttribute('d', `M${x * 600},0V157`); tip.hidden = false; tip.innerHTML = h.tip(i); const w = tip.offsetWidth / 2; tip.style.left = Math.max(w, Math.min(r.width - w, x * r.width)) + 'px';
   }
+  // 앱처럼: 두 손가락 확대와 글자·그림 끌기를 막음 (아이폰은 viewport의 확대 금지를 무시함)
+  ['gesturestart', 'gesturechange', 'dragstart'].forEach(t => document.addEventListener(t, ev => ev.preventDefault(), { passive: false }));
+  document.addEventListener('touchmove', ev => { if (ev.touches.length > 1 && ev.cancelable) ev.preventDefault(); }, { passive: false });
   addEventListener('resize', measure); document.fonts && document.fonts.ready.then(measure);
   let live = today().ym; // 켜 둔 채로 달이 바뀌면 새 달로
   LG.shrinkOnScroll($('tabs')); LG.pullToSync({ onSync: refresh, canStart: () => !S.demo && menu.hidden, ignore: '.chart,.seg,#strip,.chips,input' });
