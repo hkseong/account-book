@@ -47,6 +47,9 @@
   const inn = [...document.querySelectorAll('.it')].find(b => /\+72,000/.test(b.textContent)); inn.click(); await wait(350); $('[data-inkind=income]').click(); ok('수입이면 결제 목록을 숨김', $('#fPays').hidden); $('#fName').value = '세금 환급'; $('[data-act=saveIn]').click(); await wait(700); if ($('#dlg').open) { $('.x').click(); await wait(500); }
   ok('받은 돈 이름과 분류', [...document.querySelectorAll('.it')].some(b => /세금 환급/.test(b.textContent) && /수입/.test(b.textContent)) && !linked());
   for (const t of ['report', 'assets', 'home']) { $(`#tabs>button[data-k=${t}]`).click(); await wait(500); ok('탭 ' + t, document.body.dataset.tab === t && document.documentElement.scrollWidth <= innerWidth); }
+  // 성장률: 달을 누르면 그래프가 그달부터, 다시 누르면 원래대로
+  $('#tabs>button[data-k=assets]').click(); await wait(500); const lead = () => $('.lead').textContent, was = lead(), bars = () => document.querySelectorAll('[data-from]'); bars()[bars().length - 3].click(); await wait(300);
+  ok('고른 달부터 보기', lead() !== was && document.querySelectorAll('[data-from][aria-pressed=true]').length === 1); $('[data-from][aria-pressed=true]').click(); await wait(300); ok('다시 누르면 원래대로', lead() === was);
   restore(); window.result = out; document.title = out.some(x => x.startsWith('FAIL')) ? '실패' : '통과';
 })().catch(e => { window.restore_ && restore_(); window.result = [...(window.log_ || []), 'FAIL ' + e.stack, document.querySelector('#sheet').textContent.slice(0, 200)]; });
 </script></html>

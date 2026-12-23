@@ -185,5 +185,17 @@
     return Object.entries(end).map(([ym, x]) => { const o = { ym, v: x.v, d: x.v - was.v, gain: x.gain - was.gain, rate: was.v > 0 ? (x.v - was.v) / was.v : 0 }; was = x; return o; });
   }
 
-  root.Assets = { fromSheet, flows, spent, banks, build, monthly, GROUPS, RESERVE };
+  /** 해마다 얼마나 자랐는지 */
+  function yearly(all) {
+    const end = {}; all.forEach(x => { end[x.d.slice(0, 4)] = x; }); let was = all[0];
+    return Object.entries(end).map(([ym, x]) => { const o = { ym, v: x.v, d: x.v - was.v, rate: was.v > 0 ? (x.v - was.v) / was.v : 0 }; was = x; return o; });
+  }
+  /** 두 날 사이의 평균 성장. 달마다 같은 비율로 자랐다고 볼 때의 비율(복리)과, 한 달·한 해에 늘어난 돈 */
+  function average(all, from) {
+    const A = from ? all.filter(x => x.d <= from).pop() || all[0] : all[0], Z = all[all.length - 1], days = A ? (Date.parse(Z.d) - Date.parse(A.d)) / 864e5 : 0; if (days < 60 || A.v <= 0 || Z.v <= 0) return null;
+    const per = n => ({ rate: Math.pow(Z.v / A.v, n / days) - 1, d: (Z.v - A.v) * n / days });
+    return { from: A.d, days, rate: Z.v / A.v - 1, d: Z.v - A.v, month: per(365 / 12), year: per(365) };
+  }
+
+  root.Assets = { fromSheet, flows, spent, banks, build, monthly, yearly, average, GROUPS, RESERVE };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

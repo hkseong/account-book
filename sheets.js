@@ -124,8 +124,8 @@ window.Sheets = (S, V) => {
     show('내역', top(amountOf(e), '', [when, e.pay || C.APPS[e.app].name, e.months ? `${e.months}개월 할부` : '', e.move && e.hidden ? (e.by === '저축·투자' ? e.by : '계좌 이동') : e.hidden ? `지출 아님, ${e.by}` : e.by].filter(Boolean).join(' · '))
       + (!e.amount || e.cur ? field('fAmt', '원화 금액', `inputmode="numeric" value="${e.amount || ''}"`) : '') + field('fName', '이름', `value="${esc(e.name)}"`)
       + `<div class="lb">분류</div><div id="fCats">${cats(form.cat, 'fc')}</div>`
-      + (e.group ? `<div class="row">${bagNav(e)}</div>` : e.amount ? field('fShare', '내 몫', `inputmode="numeric" value="${e.share.toLocaleString()}"`, `<div class="people">${chips([[1, '전부 내 돈']], e.share === e.amount ? 1 : 0, 'split').replace(' wrap', '')}<input class="field" id="fPeople" inputmode="numeric" maxlength="3" placeholder="16" aria-label="나눈 사람 수"><span class="sub">명이 똑같이 나눔</span></div>`)
-        + (got || e.done ? navTo(`data-link="${id}"`, got ? `${new Set(e.settled.map(s => s.id)).size}번 받은 돈 ${won(got)}` : '정산 완료', e.done ? '정산 완료' : e.owes > 0 ? `아직 받을 돈 ${won(e.owes)}` : '눌러서 고치거나 풀 수 있어요') : bagNav(e)) : '')
+      + (e.group ? `<div class="row">${bagNav(e)}</div>` : e.amount ? (e.split ? field('fShare', '내 몫', `inputmode="numeric" value="${e.share.toLocaleString()}"`) : '') // 예전에 몫을 적어 둔 결제만
+        + `<div class="row">${got || e.done ? navTo(`data-link="${id}"`, got ? `${new Set(e.settled.map(s => s.id)).size}번 받은 돈 ${won(got)}` : '정산 완료', e.done ? '정산 완료' : e.owes > 0 ? `아직 받을 돈 ${won(e.owes)}` : '눌러서 고치거나 풀 수 있어요') : bagNav(e)}</div>` : '')
       + field('fNote', '메모', `value="${esc(e.note)}"`)
       + `<div class="group">${e.amount ? toggle('fFix', '고정비로 보기', e.fixed) : ''}${canRule ? toggle('fRule', `‘${esc(e.party)}’ 다음에도 이대로 적기`, e.status === 'review' && !mix) : ''}</div>`
       + (canRule ? `<div id="fScope" ${e.status === 'review' && !mix ? '' : 'hidden'}><div class="chips wrap">${[['near', `${won(e.amount)} 안팎만`], ['all', '금액 상관없이']].map(([k, n]) => `<button type="button" data-scope="${k}" aria-pressed="${form.scope === k}">${n}</button>`).join('')}<button type="button" data-time aria-pressed="false">${(e.hour + 22) % 24}~${(e.hour + 2) % 24}시만</button></div>${pg ? '<p class="sub">결제대행사 이름이라 다른 가게도 같은 이름으로 올 수 있어요.</p>' : mix ? '<p class="sub">이 조건에 맞으면 더 묻지 않아요. 늘 같은 걸 살 때만 켜주세요.</p>' : ''}</div>` : '')
@@ -162,7 +162,7 @@ window.Sheets = (S, V) => {
   function bag(gid, seed) {
     const g = gid && bagOf(gid), base = g ? g.list : [find(seed)].filter(Boolean), keep = flow; if (!base.length) return;
     const t = base.map(x => +new Date(x.at)), a = Math.min(...t), b = Math.max(...t), away = x => { const T = +new Date(x.at); return T < a ? a - T : T > b ? T - b : 0; };
-    const can = x => !x.group && !x.move && !x.whole && !x.bill && x.amount && (!x.hidden || LOST.test(x.by)) && (x.dir === 'out' || x.offset || x.settles || x.ask === 'income' || x.hidden) && +new Date(x.at) > a - 31 * 864e5 && +new Date(x.at) < b + 62 * 864e5;
+    const can = x => !x.group && !x.move && !x.whole && !x.bill && x.amount && (!x.hidden || LOST.test(x.by)) && (x.dir === 'out' || x.app === 'manual' || x.offset || x.settles || x.ask === 'income' || x.hidden) && +new Date(x.at) > a - 31 * 864e5 && +new Date(x.at) < b + 62 * 864e5;
     const l = S.book.entries.filter(x => base.includes(x) || can(x)).sort((x, y) => away(x) - away(y) || new Date(x.at) - new Date(y.at));
     form = { bag: gid || bagId(), old: g, l, on: new Set(g ? S.data.decisions[gid].ids : [seed]), show: g ? 'on' : base[0].dir === 'in' ? 'pay' : 'in' };
     open('묶어서 정산', field('fBag', '이름', `value="${esc(g ? g.name : base[0].dir === 'out' && kindOf(base[0]) === 'pay' ? base[0].name : '')}" maxlength="30" placeholder="예: 7월 여행" autocomplete="off"`) + `<div class="bagtop"><div class="got" id="bagSum"></div><div class="chips" id="bagShow">${SHOW.map(([k, n]) => `<button type="button" data-show="${k}">${n}</button>`).join('')}</div></div><div id="bagList"></div>`
@@ -345,12 +345,10 @@ window.Sheets = (S, V) => {
     if (d.kind) { form.group = d.kind; press('[data-kind]', b); return true; }
     if (d.scope) { form.scope = d.scope; press('[data-scope]', b); return true; }
     if ('time' in d) { form.time = !form.time; b.setAttribute('aria-pressed', form.time); return true; }
-    if (d.split) { $('fShare').value = Math.round(find(form.id).amount / d.split).toLocaleString(); press('[data-split]', b); $('fPeople').value = ''; return true; }
     return false;
   }
   sheet.addEventListener('input', ev => {
     const t = ev.target; if (t.id === 'fRule') $('fScope').hidden = !t.checked;
-    if (t.id === 'fPeople') { const n = digits(t.value); if (n > 0) { $('fShare').value = Math.round(find(form.id).amount / n).toLocaleString(); press('[data-split]', null); } }
     if (t.inputMode === 'numeric' && t.type !== 'password') { const n = digits(t.value); t.value = n ? n.toLocaleString() : ''; } // 쓰면서 세 자리마다 쉼표
   });
   sheet.addEventListener('change', async ev => {

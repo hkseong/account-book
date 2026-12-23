@@ -5,7 +5,7 @@
   const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} } };
   const now = () => Date.now(), today = () => C.kst(now()), calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   const S = { api: store.get('abApi') || '', data: { raws: [], rules: [], decisions: {} }, book: null, worth: null, sec: null, secErr: '', waiting: false,
-    state: { tab: 'home', ym: today().ym, q: '', cat: '', line: 'all', span: '365', weeks: store.get('abWeeks') || '8', nofix: store.get('abNofix') || '', cal: store.get('abCal') || '', open: {} } };
+    state: { tab: 'home', ym: today().ym, q: '', cat: '', line: 'all', span: '365', from: '', grow: 'm', weeks: store.get('abWeeks') || '8', nofix: store.get('abNofix') || '', cal: store.get('abCal') || '', open: {} } };
   let pin = store.get('abPin') || ''; S.demo = !S.api; const st = S.state;
 
   // ───────── 서버 ─────────
@@ -90,7 +90,7 @@
   const sheets = S.sheets = Sheets(S, V);
 
   // 버튼 묶음은 화면을 다시 그려도 같은 요소를 다시 꽂아야 유리 상자가 미끄러짐
-  const SEG = { fix: [[['', '전체'], ['1', '고정비 빼고']], () => st.nofix, k => { st.nofix = k; store.set('abNofix', k || null); render(); }, '고정비'], line: [V.LINES, () => st.line, k => { st.line = k; render(); }, '자산 종류'], span: [V.SPANS, () => st.span, k => { st.span = k; render(); }, '기간'], weeks: [V.WEEKS, () => st.weeks, k => { st.weeks = k; store.set('abWeeks', k); render(); }, '몇 주 평균'], dir: [[['out', '쓴 돈'], ['in', '받은 돈']], () => 'out', k => sheets.setDir(k), '종류'] };
+  const SEG = { fix: [[['', '전체'], ['1', '고정비 빼고']], () => st.nofix, k => { st.nofix = k; store.set('abNofix', k || null); render(); }, '고정비'], line: [V.LINES, () => st.line, k => { st.line = k; render(); }, '자산 종류'], span: [V.SPANS, () => st.from ? '' : st.span, k => { st.span = k; st.from = ''; render(); }, '기간'], grow: [V.GROWS, () => st.grow, k => { st.grow = k; st.from = ''; render(); }, '성장률 단위'], weeks: [V.WEEKS, () => st.weeks, k => { st.weeks = k; store.set('abWeeks', k); render(); }, '몇 주 평균'], dir: [[['out', '쓴 돈'], ['in', '받은 돈']], () => 'out', k => sheets.setDir(k), '종류'] };
   const segEls = {};
   function mountSegs(root) {
     root.querySelectorAll('[data-seg]').forEach(p => {
@@ -175,6 +175,7 @@
     if (d.fcat != null) { st.cat = d.fcat; $('strip').querySelectorAll('[data-fcat]').forEach(x => x.setAttribute('aria-pressed', x === b)); return render(); }
     if (d.find) return findBy(d.find);
     if (d.group) { const g = $('g-' + d.group); return g && scrollTo({ top: g.getBoundingClientRect().top + scrollY - (wide.matches ? 24 : $('top').offsetHeight + 4), behavior: calm() ? 'auto' : 'smooth' }); }
+    if (d.from) { st.from = st.from === d.from ? '' : d.from; render(); const c = $('chart'), y = c ? c.getBoundingClientRect().top - $('top').offsetHeight - 90 : 0; if (y < 0) scrollTo({ top: scrollY + y, behavior: calm() ? 'auto' : 'smooth' }); return; }
     if (d.more) { st.open[d.more] = true; return render(); }
     if (d.own != null) return sheets.own(d.own);
     if (acts[d.act]) acts[d.act]();

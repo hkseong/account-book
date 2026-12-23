@@ -148,7 +148,7 @@ eq('달 이동', [Core.shiftYm('2026-01', -1), Core.shiftYm('2026-12', 1), Core.
     const at = (d, r) => [d, ...r.slice(1)], bill = at(46372, R(19, '이체', '카드대금', '미분류', '현대카드대금', -5850)), ride = at(46355, R(1, '지출', '교통', '대중교통', '티머니지하철', -5850));
     const tot = (r, ym) => Core.month(r.entries, ym).total;
     eq('후불교통 두 번 세지 않기', [tot(run([ride, bill]), '2026-11'), tot(run([ride, bill]), '2026-12')], [5850, 0]);
-    eq('이용 내역이 없으면 대금을 교통비로', run([bill]).entries.map(e => [e.category, e.name, e.hidden]), [['교통', '후불교통 요금', false]]);
+    eq('이용 내역이 없으면 대금을 교통비로', run([bill]).entries.map(e => [e.category, e.name, e.hidden]), [['교통', '현대후불교통카드', false]]);
     const live = B([N('kb', '15T19:26', '출금 5,850원', '현대카드대금')]); eq('알림으로 온 대금도', live.entries.map(e => [e.category, e.share]), [['교통', 5850]]);
   }
   eq('엑셀 날짜는 한국 시간', O([buy]).rows[0].at, '2026-12-01T03:00:00.000Z');
@@ -225,6 +225,14 @@ load('assets.js');
     eq('파일에 없는 적금 이체가 첫 잔액 알림이어도 총액은 그대로', g('2026-12-01') - g('2026-12-02'), 0);
     eq('달마다 성장', Assets.monthly([{ d: '2026-10-01', v: 100, gain: 0 }, { d: '2026-10-31', v: 110, gain: 5 }, { d: '2026-11-30', v: 99, gain: 1 }]).map(m => [m.ym, m.d, m.gain, +m.rate.toFixed(2)]), [['2026-10', 10, 5, .1], ['2026-11', -11, -4, -.1]]);
   }
+  { // 성장률 평균, 요금이 바뀐 고정비
+    const l = [{ d: '2024-12-31', v: 100 }, { d: '2025-12-31', v: 200 }, { d: '2026-12-31', v: 400 }], a = Assets.average(l), b = Assets.average(l, '2025-12-31');
+    eq('해마다 두 배면 1년 평균 100%, 한 달 평균 5.9%', [+a.year.rate.toFixed(3), +a.month.rate.toFixed(3), +b.rate.toFixed(3), Math.round(a.year.d)], [1, .059, 1, 150]);
+    eq('기록이 두 달이 안 되거나 0원에서 시작하면 평균 없음', [Assets.average([{ d: '2026-12-01', v: 1 }, { d: '2026-12-20', v: 2 }]), Assets.average([{ d: '2026-01-01', v: 0 }, { d: '2026-12-20', v: 2 }]), Assets.average([])], [null, null, null]);
+    eq('해마다 성장', Assets.yearly(l).map(y => [y.ym, y.d, y.rate]), [['2024', 0, 0], ['2025', 100, 1], ['2026', 200, 1]]);
+    const pay = (at, a) => ({ at, date: at.slice(0, 10), dir: 'out', name: '통신비', share: a, amount: a, fixed: true, category: '구독·통신' }), T = 'T03:00:00Z';
+    eq('요금이 바뀐 고정비도 다음 달을 예상', Core.recurring([pay('2026-07-26' + T, 18000), pay('2026-08-25' + T, 18000), pay('2026-09-26' + T, 50000), pay('2026-10-26' + T, 51000), pay('2026-11-25' + T, 51000)], Date.parse('2026-12-10' + T)).map(r => r.amount), [51000]);
+  }
   { // 은행에서 받은 내역(거래 뒤 잔액 b)과 뱅크샐러드 파일을 같이 넣은 경우
     const R = (at, a, p, n, t, b) => ({ id: Core.idOf(at + a + p + n + b), at: at + ':00+09:00', t: t || '지출', c: '', s: '', n, a, p, ...(b == null ? {} : { b }) });
     const bank = [R('2026-08-01T10:00', 50000, '하나은행', '급여', '수입', 150000), R('2026-08-10T10:00', -20000, '하나은행', '김밥천국', '지출', 130000), R('2026-09-02T10:00', -7000, '하나은행', '약국', '지출', 123000)];
@@ -250,7 +258,7 @@ load('assets.js');
     eq('두 통장이 다 보이면 한 줄로', mv.moves.map(m => [m.name, m.amount, m.ids]), [['하나은행 → 국민은행', 5000, ['a', 'b']]]);
     eq('한쪽만 보이는 이체', mv.entries.map(e => [e.name, e.hidden, e.move]), [['하나은행 → CMA', true, true], ['국민은행 → 내 다른 계좌', true, true]]);
     const sv = Core.build([N('hana', '05T04:40', '출금 40,000원', '하나은행 | 잔액 1,000원', 'v')], [], {}, [R('s1', '20T10:00', -100000, '123**22 ,2610-34회차', K), R('s2', '20T10:00', 100000, '입금 내역', '주택청약종합저축'), { ...R('s3', '21T10:00', -200000, '12345678901234', '저축예금'), t: '지출' }], [], [{ name: '청년적금', feed: ['하나은행'] }]);
-    eq('청약과 적금으로 간 돈', [sv.moves.map(m => [m.name, m.by]), sv.entries.map(e => [e.name, e.hidden, e.by]), Core.reply(sv, 'v').show], [[['국민은행 → 청약', '저축·투자']], [['하나은행 → 적금', true, '저축·투자'], ['하나은행 → 적금', true, '저축·투자']], '40,000원 · 하나은행 → 적금']);
+    eq('청약과 적금으로 간 돈', [sv.moves.map(m => [m.name, m.by]), sv.entries.map(e => [e.name, e.hidden, e.by]), Core.reply(sv, 'v').show], [[['국민은행 → 주택청약', '저축·투자']], [['하나은행 → 적금', true, '저축·투자'], ['하나은행 → 적금', true, '저축·투자']], '40,000원 · 하나은행 → 적금']);
     eq('계좌 이동은 쓴 돈이 아님', Core.sum(Core.flow(mv.entries.concat(mv.moves))), 0);
     const P = (id, at, text, who, app) => N(app || 'kb', at, text, who, id), meal = P('m', '05T12:00', '체크카드 결제 100,000원', '김밥천국'), back = at => P('b', at, '입금 75,000원', '홍길동 | 잔액 80,000원');
     const go = (raws, dec) => { const r = Core.build(raws, [{ match: '김밥천국', category: '식비' }], dec || {}, [R('z', '01T10:00', -1000, '토스 홍길동', '저축예금')]); return r; };

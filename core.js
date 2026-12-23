@@ -235,7 +235,7 @@
   }
 
   /** 통장 이름 → 은행 이름. 뱅크샐러드는 은행이 아니라 상품 이름을 적음('저축예금'은 하나은행 통장). 적금과 청약은 그대로 */
-  const SAVE = '저축·투자', saveOf = s => /청약/.test(s) ? '청약' : /적금/.test(s) ? '적금' : '';
+  const SAVE = '저축·투자', saveOf = s => /청약/.test(s) ? '주택청약' : /적금/.test(s) ? '적금' : '';
   const bankOf = p => saveOf(p) ? saveOf(p) : /국민|KB/i.test(p) ? '국민은행' : /하나|^저축예금$/.test(p) ? '하나은행' : /토스뱅크/.test(p) ? '토스뱅크' : '';
   /** 이름에서 '토스 홍길동'의 토스처럼 보낸 앱을 뗌 */
   const bare = n => keyOf(String(n).replace(/^(토스|토뱅|카카오페이)\s+/, ''));
@@ -298,7 +298,7 @@
         if (!r.out && c.category === NET) x.offset = true;
         return cat(c.category, '내 규칙');
       }
-      if (r.out && (/^\d{10,}$/.test(r.n) || /\d+-\d+회차$/.test(r.n))) return moved(SAVE, /회차$/.test(r.n) ? '청약' : '적금'); // 자동이체
+      if (r.out && (/^\d{10,}$/.test(r.n) || /\d+-\d+회차$/.test(r.n))) return moved(SAVE, /회차$/.test(r.n) ? '주택청약' : '적금'); // 자동이체
       if (r.c === '내계좌이체' && KAKAO.test(r.p)) return moved('내 계좌로 이체', '내 은행 계좌');
       if (r.c === '내계좌이체') return moved('내 계좌로 이체', KAKAO.test(r.n) ? '카카오페이' : '');
       if (r.t === '수입') {
@@ -471,7 +471,8 @@
     // 체크카드의 카드대금은 후불교통 요금. 지난달 버스·지하철 내역이 이미 있으면(가져온 파일) 두 번 세지 않고, 없으면(알림만 받은 달) 교통비로 셈
     entries.filter(e => e.bill && e.hidden && e.amount <= 1e5).forEach(e => {
       const last = shiftYm(e.ym, -1), rode = sum(entries.filter(x => x.ym === last && x.dir === 'out' && !x.hidden && TRANSIT.test(x.party)));
-      if (rode) e.by = '이미 적힌 후불교통 요금'; else Object.assign(e, { hidden: false, category: '교통', name: e.name === e.party ? '후불교통 요금' : e.name, by: '이름으로 추정' });
+      if (e.name === e.party) e.name = (e.party.match(/현대|하나|국민|KB/) || [''])[0] + '후불교통카드';
+      if (rode) e.by = '이미 적힌 후불교통 요금'; else Object.assign(e, { hidden: false, category: '교통', by: '이름으로 추정', fixed: e.fixed != null ? e.fixed : true });
     });
 
     // 한 번에 보낸 돈을 용도별로 나누는 규칙 (예: 52만 원 = 할부 40만 + 기숙사 12만). 남는 금액은 원래 분류로
@@ -533,12 +534,12 @@
     return { ym, list, total: sum(all), days, cats: Object.entries(cats).map(([name, total]) => ({ name, total })).sort((a, b) => b.total - a.total) };
   }
 
-  /** 매달 비슷한 금액으로 나가는 곳 (3번 이상) */
+  /** 매달 비슷한 금액으로 나가는 곳 (3번 이상). 고정비는 요금이 바뀌기도 하므로 최근 3번만 봄 */
   function recurring(entries, now) {
     const by = {};
     spend(entries).filter(e => !e.person && !e.vague).forEach(e => { (by[keyOf(e.name)] = by[keyOf(e.name)] || []).push(e); });
-    return Object.values(by).map(l => {
-      if (l.length < 3) return null;
+    return Object.values(by).map(all => {
+      const l = all[all.length - 1].fixed ? all.slice(-3) : all; if (l.length < 3) return null;
       const gaps = l.slice(1).map((e, i) => (new Date(e.at) - new Date(l[i].at)) / DAY), mid = median(l.map(e => e.amount));
       if (!gaps.every(g => g >= 25 && g <= 36) || !l.every(e => Math.abs(e.amount - mid) <= mid * 0.1)) return null;
       const last = l[l.length - 1], next = +new Date(last.at) + 30.4 * DAY;

@@ -24,6 +24,9 @@
     more: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 5a2 2 0 1 1 0 4 2 2 0 0 1 0-4zM8 15a2 2 0 1 1 0 4 2 2 0 0 1 0-4z', cal: 'M6 5h12a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM4 10h16M8.5 3v4M15.5 3v4', bars: 'M4.5 19v-5M9.5 19V9M14.5 19v-8M19.5 19V5',
   };
   P['송금·정산'] = P.정산;
+  /** 분류마다 다른 색. 이름과 그림이 늘 같이 있으므로 색만으로 구분하지 않음 (색 값은 style.css의 .t-) */
+  const TONE = { 식비: 'orange', '카페·편의점': 'brown', 생활비: 'teal', 쇼핑: 'pink', 교통: 'blue', 주거: 'indigo', '구독·통신': 'violet', 여가: 'plum', 건강: 'green', 교육: 'cyan', '경조사·선물': 'gold', 수입: 'green', 기타: 'gray', 정산: 'gray', '송금·정산': 'gray', invest: 'indigo', reserve: 'teal', bank: 'blue', save: 'green', debt: 'gray' };
+  const tone = k => TONE[k] ? 't-' + TONE[k] : '';
   const svg = (k, cls) => `<svg class="i ${cls || ''}" viewBox="0 0 24 24" aria-hidden="true"><path d="${P[k] || P.ask}"/></svg>`;
-  window.Icons = { svg, tile: (k, cls) => `<span class="tile ${k && P[k] ? '' : 'ask'} ${cls || ''}">${svg(k || 'ask')}</span>` };
+  window.Icons = { svg, tone, tile: (k, cls) => `<span class="tile ${k && P[k] ? tone(k) : 'ask'} ${cls || ''}">${svg(k || 'ask')}</span>` };
 })();
