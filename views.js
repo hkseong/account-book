@@ -14,6 +14,7 @@ window.Views = S => {
   const todo = () => S.book.review.length + S.book.unread.length + S.book.asks.length;
   /** 화면에 보이는 줄: 내역 + 내 계좌 사이를 옮긴 돈 */
   const rows = () => S.book.entries.concat(S.book.moves).sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
+  const bagOf = id => S.book.groups.find(g => g.id === id);
   const find = id => S.book.entries.find(e => e.id === id);
   /** 합계에 쓰는 내역. '고정비 빼고'를 고르면 평소 씀씀이만 */
   const pool = () => S.state.nofix ? S.book.entries.filter(e => !e.fixed) : S.book.entries;
@@ -25,12 +26,27 @@ window.Views = S => {
 
   // ───────── 목록 ─────────
   function item(e) {
-    const ask = e.status === 'review', off = e.hidden, sub = e.move && off ? [e.by === '저축·투자' ? e.by : '계좌 이동', e.note] : off ? ['지출 아님', e.by] : ask ? ['무엇이었는지 알려주세요'] : [e.settles ? `${(find(e.settles[0]) || {}).name}에 연결` : e.category || e.by, e.dir === 'in' || e.person ? C.via(e) : '', e.fixed ? '고정비' : '', e.owes > 0 && !e.done ? `받을 돈 ${won(e.owes)}` : '', e.note];
+    const ask = e.status === 'review', off = e.hidden, sub = e.move && off ? [e.by === '저축·투자' ? e.by : '계좌 이동', e.note] : off ? ['지출 아님', e.by] : ask ? ['무엇이었는지 알려주세요'] : [e.group ? `${bagOf(e.group).name} 묶음` : '', e.group && e.dir === 'in' ? '' : e.settles ? `${(find(e.settles[0]) || {}).name}에 연결` : e.category || e.by, e.dir === 'in' || e.person ? C.via(e) : '', e.fixed ? '고정비' : '', e.owes > 0 && !e.done ? `받을 돈 ${won(e.owes)}` : '', e.note];
     const amt = e.cur && !e.amount ? esc(e.cur.code + ' ' + e.cur.amount) : (e.dir === 'in' ? '+' : '') + won(e.dir === 'in' ? e.amount : e.share);
     return `<button type="button" class="it ${off ? 'off' : ''}" data-entry="${e.id}">${tile(off ? '정산' : ask ? '' : e.category)}<span class="tx"><b>${esc(e.name)}</b><small class="${ask && !off ? 'warn' : ''}">${esc(sub.filter(Boolean).join(' · '))}</small></span><span class="am ${e.dir === 'in' && !off ? 'in' : ''}">${amt}${e.share !== e.amount && e.dir === 'out' ? `<small>전체 ${won(e.amount)}</small>` : `<small>${e.time}</small>`}</span></button>`;
   }
+  /** 묶음은 한 달에 한 줄. 내 몫이 하루에만 있으면(밥값) 그날에, 여러 날이면(여행) 목록 맨 위에 둠 */
+  function bags(ym) {
+    const top = [], at = new Map();
+    S.book.groups.forEach(g => {
+      const l = pool().filter(e => e.group === g.id && e.ym === ym); if (!l.length) return;
+      const f = C.flow(l), v = C.sum(f), on = [...new Set(f.map(e => e.date))], d = on[0] || l[l.length - 1].date;
+      const row = `<button type="button" class="it" data-bag="${g.id}">${tile('정산')}<span class="tx"><b>${esc(g.name)}</b><small>${g.list.length}건 묶음 · ${g.done ? '정산 완료' : '정산 중'}</small></span><span class="am">${won(v)}${v !== g.net ? `<small>모두 ${won(g.net)}</small>` : ''}</span></button>`;
+      if (on.length > 1) top.push(row); else at.set(d, (at.get(d) || []).concat({ row, v }));
+    });
+    return { top, at };
+  }
   const byDay = l => { const by = new Map(); l.forEach(e => { if (!by.has(e.date)) by.set(e.date, []); by.get(e.date).push(e); }); return [...by]; };
-  const days = l => byDay(l).map(([d, a]) => { const s = C.sum(C.flow(a)); return `<div class="day" data-d="${d}"><h3>${dayName(d)}</h3><span>${s ? won(s) : ''}</span></div>${a.map(item).join('')}`; }).join('');
+  /** at: 그날에 놓을 묶음 줄 */
+  const days = (l, at = new Map()) => {
+    const by = new Map(byDay(l)); at.forEach((_, d) => { if (!by.has(d)) by.set(d, []); });
+    return [...by].sort((a, b) => a[0] < b[0] ? 1 : -1).map(([d, a]) => { const g = at.get(d) || [], s = C.sum(C.flow(a)) + g.reduce((t, x) => t + x.v, 0); return `<div class="day" data-d="${d}"><h3>${dayName(d)}</h3><span>${s ? won(s) : ''}</span></div>${g.map(x => x.row).join('')}${a.map(item).join('')}`; }).join('');
+  };
 
   // ───────── 잉크 위의 막대 ─────────
   /** 큰돈이 나간 하루가 나머지를 납작하게 만들지 않도록 상한을 둠. 넘은 날은 위를 끊어 표시 */
@@ -70,11 +86,11 @@ window.Views = S => {
     },
     strip() { const p = span(), m = C.month(pool(), S.state.ym); return S.state.cal ? calendar(m, p.upto) : dayBars(m, p.upto); },
     view() {
-      const l = rows().filter(e => e.ym === S.state.ym).reverse(), n = todo(), r = [...S.book.review].reverse()[0];
+      const l = rows().filter(e => e.ym === S.state.ym && !e.group).reverse(), g = bags(S.state.ym), n = todo(), r = [...S.book.review].reverse()[0];
       const what = r ? `${esc(r.name)}${r.amount ? ' ' + won(r.amount) : ''}${n > 1 ? ` 외 ${n - 1}건` : ''}` : S.book.asks[0] ? `${esc(S.book.asks[0].party)}${n > 1 ? ` 외 ${n - 1}건` : ''}` : '읽지 못한 알림';
       const gaps = S.book.gaps.slice(-2).reverse().map(g => `<div class="note"><b>${C.APPS[g.app].name} 잔액이 ${won(Math.abs(g.diff))} 안 맞아요</b><span>${dayName(C.kst(g.from).date)}~${dayName(C.kst(g.to).date)} 사이 ${g.diff < 0 ? '출금' : '입금'} 알림이 빠졌을 수 있어요. 은행 앱에서 보고 직접 적어주세요.</span></div>`).join('');
       return `${demoNote()}${n ? `<button type="button" class="todo" data-act="review"><span class="tx"><b>${n}건만 알려주세요</b><small>${what}</small></span><span class="go">확인하기</span></button>` : ''}
-        ${days(l) || `<div class="empty"><b>${S.waiting ? '불러오고 있어요' : '아직 기록이 없어요'}</b><span class="sub">${S.waiting ? '' : '결제 알림이 오면 여기에 저절로 적혀요.'}</span></div>`}${gaps ? `<div class="notes">${gaps}</div>` : ''}`;
+        ${g.top.length ? `<div class="day"><h3>묶어서 정산</h3></div>${g.top.join('')}` : ''}${days(l, g.at) || g.top.length ? days(l, g.at) : `<div class="empty"><b>${S.waiting ? '불러오고 있어요' : '아직 기록이 없어요'}</b><span class="sub">${S.waiting ? '' : '결제 알림이 오면 여기에 저절로 적혀요.'}</span></div>`}${gaps ? `<div class="notes">${gaps}</div>` : ''}`;
     },
   };
   const demoNote = () => S.demo ? '<div class="demo"><span>지금 보이는 건 지어낸 예시예요</span><button type="button" class="link" data-act="settings">내 알림 연결</button></div>' : '';
@@ -183,7 +199,7 @@ window.Views = S => {
     strip: () => `<div class="chips">${['', ...C.CATEGORIES.map(c => c.name), '미분류', '수입', C.NET].map(c => `<button type="button" data-fcat="${c}" aria-pressed="${S.state.cat === c}">${c || '전체'}</button>`).join('')}</div>`,
     view() {
       const { q, cat } = S.state, k = C.keyOf(q); if (!k && !cat) return '<div class="empty"><b>무엇을 찾을까요?</b><span class="sub">가게, 사람, 메모로 전체 기간을 찾아요.</span></div>';
-      const l = rows().filter(e => (!cat || (!e.move && (e.category || '미분류') === cat)) && (!k || C.keyOf(e.name + e.party + e.note + e.category).includes(k))).reverse(), max = 200;
+      const l = rows().filter(e => (!cat || (!e.move && (e.category || '미분류') === cat)) && (!k || C.keyOf(e.name + e.party + e.note + e.category + (e.group ? bagOf(e.group).name : '')).includes(k))).reverse(), max = 200;
       return l.length ? `<div class="found"><b>${l.length.toLocaleString()}건</b><span>쓴 돈 ${won(C.sum(C.flow(l)))}</span></div>${days(l.slice(0, max))}${l.length > max ? `<p class="sub mid">최근 ${max}건만 보여드려요. 더 자세히 적으면 좁혀져요.</p>` : ''}` : '<div class="empty"><b>찾는 기록이 없어요</b><span class="sub">다른 이름으로 적혀 있을 수 있어요.</span></div>';
     },
   };
@@ -194,5 +210,5 @@ window.Views = S => {
     return l.map(ym => `<button type="button" role="menuitemradio" aria-checked="${ym === S.state.ym}" data-ym="${ym}"><span>${monthName(ym)}</span><small>${won(C.month(pool(), ym).total)}</small></button>`).join('');
   }
 
-  return { josa, pages: { home, report, assets, find: search }, category, months, item, days, todo, find, hover: () => hover, esc, today, dayName, dot, monthName, short, firstYm, LINES, SPANS, WEEKS };
+  return { josa, pages: { home, report, assets, find: search }, category, months, item, days, todo, find, bagOf, hover: () => hover, esc, today, dayName, dot, monthName, short, firstYm, LINES, SPANS, WEEKS };
 };

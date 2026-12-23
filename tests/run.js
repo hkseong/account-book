@@ -262,6 +262,22 @@ load('assets.js');
     const sp = [[400000, [300000, 100000]], [450000, [300000, 0, 150000]], [600000, [300000, 180000, 120000]]].map(([a, [x, y, z]]) => ({ match: '토스 홍길순', dir: 'out', category: '교통', name: '차 할부', min: a, max: a, split: [{ amount: x, category: '교통', name: '차 할부' }, { amount: y, category: '교통', name: '자동차 보험' }, { amount: z || 0, category: '주거', name: '기숙사비' }] }));
     eq('금액마다 다르게 나눔', [400000, 450000, 600000].map(a => Core.build([], sp, {}, [R('s', '20T10:00', -a, '토스 홍길순', K, '이체')]).entries.map(e => e.share)), [[300000, 100000], [300000, 150000], [300000, 180000, 120000]]);
   }
+  { // 묶어서 정산
+    const m = N('hana', '05T12:00', '체크카드 결제 100,000원', '김밥천국', 'm'), b = N('hana', '06T12:00', '입금 75,000원', '홍길순', 'b'), Q = { q: { group: '밥값', ids: ['m', 'b'] } }, go = (r, d) => Core.build(r, [], d), see = r => [r.entries.map(e => e.share), Core.month(r.entries, '2026-12').total, r.review.length];
+    eq('밥값도 묶어서 정산', see(go([m, b], Q)), [[25000, 0], 25000, 0]);
+    eq('묶음은 이어 둔 것보다 앞서고, 풀면 원래대로', [see(go([m, b], { ...Q, b: { settles: 'm' } }))[1], go([m, b], { b: { settles: 'm' } }).entries[1].settles], [25000, ['m']]);
+    eq('뺐던 돈도 묶으면 셈', see(go([m, b], { ...Q, b: { hidden: true } })), [[25000, 0], 25000, 0]);
+    const X = (id, at, a, n, p, t, c) => ({ id, at: `2026-${at}:00+09:00`, t: t || '이체', c: c || '이체', s: '', n, a, p: p || '카카오페이 머니' });
+    // 3명에게 11만, 10만씩 미리 걷고, 늦게 온 1명은 189,000원, 먼저 낸 사람에겐 21,000원씩 돌려줌
+    const trip = [...[1, 2, 3].flatMap(i => [X('a' + i, `10-11T1${i}:00`, 110000, '친구' + i), X('c' + i, `10-21T1${i}:00`, 100000, '친구' + i), X('r' + i, `11-01T1${i}:00`, -21000, '송금 내역', '', '지출', '금융')]), X('l', '11-01T09:00', 189000, '친구4', '저축예금'),
+      X('p1', '10-12T10:00', -600000, '어떤펜션', '카드', '지출', '여행/숙박'), X('p2', '10-30T10:00', -300000, '어떤마트', '카드', '지출', '식비'), X('s', '10-31T10:00', -20000, '친구5')], T = { t: { group: '여행', ids: trip.map(x => x.id), done: true } };
+    const r = Core.build([], [], T, trip), g = r.groups[0], sh = id => r.entries.find(e => e.id === id).share;
+    eq('여행: 나간 돈 - 받은 돈 = 내가 쓴 돈', [g.paid, g.got, g.net, g.done, g.list.length], [983000, 819000, 164000, true, trip.length]);
+    eq('내가 쓴 돈은 결제한 날과 분류로', [sh('p1'), sh('p2'), sh('s'), sh('r1'), Core.month(r.entries, '2026-10').total, Core.month(r.entries, '2026-11').total], [109333, 54667, 0, 0, 164000, 0]);
+    eq('묶은 돈은 다시 묻지 않음', [r.asks.length, Core.build([], [], {}, trip).asks.length > 0], [0, true]);
+    const early = Core.build([], [], { t: { group: '여행', ids: ['a1', 'a2', 'a3', 'p2'] } }, trip.filter(x => /^(a|p2)/.test(x.id))); eq('덜 썼으면 남은 돈만큼 뺌', [early.groups[0].net, Core.month(early.entries, '2026-10').total], [-30000, -30000]);
+    const more = Core.build([], [], { t: { group: '모임', ids: ['p2', 's'] } }, trip.filter(x => /^(s|p2)$/.test(x.id))); eq('받은 돈이 없으면 쓴 그대로', more.entries.map(e => e.share), [300000, 20000]);
+  }
   eq('증권 연결이 없어도 계산', Assets.build(null, b, [], '2026-12-02').total, 5000);
 }
 print(`${pass}개 통과, ${fail}개 실패`);
