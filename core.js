@@ -171,11 +171,10 @@
   /** 받은 돈이 어느 결제의 정산인지 후보를 고름. 확정은 하지 않음 */
   function settleCandidates(income, entries) {
     const t = +new Date(income.at);
-    return entries.filter(e => e.dir === 'out' && !e.hidden && !e.done && !e.group && (e.split ? e.owes : e.share) >= income.amount && t > +new Date(e.at) && t - new Date(e.at) <= 14 * DAY && !e.person)
+    return entries.filter(e => e.dir === 'out' && !e.hidden && !e.done && !e.group && e.share >= income.amount && t > +new Date(e.at) && t - new Date(e.at) <= 14 * DAY && !e.person)
       .map(e => {
         const days = (t - new Date(e.at)) / DAY;
         let fit = 0, note = '';
-        if (e.split && Math.abs(income.amount - e.share) <= Math.max(10, e.share * 0.01)) { fit = 1; note = '나눈 금액과 같아요'; }
         for (let k = 2; k <= 30; k++) {
           const one = e.amount / k;
           for (let j = 1; j < (k > 10 ? 2 : k); j++) { // j명 몫을 받은 경우. 10원·100원 단위 반올림 허용
@@ -283,7 +282,7 @@
         x.move = true; if (!d.name) x.name = r.out ? `${me} → ${other}` : `${other} → ${me}`;
         return hide(by);
       };
-      const cat = (c, by) => { x.category = c; x.by = by; if (d.share != null && r.out && d.share >= 0 && d.share <= x.amount) { x.share = d.share; x.split = true; } return x; };
+      const cat = (c, by) => { x.category = c; x.by = by; return x; };
       if (d.hidden) return hide('제외함');
       if (d.group) { x.group = d.group; if (!r.out) return cat(NET, '묶음 정산'); }
       if (d.settles) { x.settles = d.settles; return cat('정산', '정산'); }
@@ -462,7 +461,6 @@
         x.category = c.category; x.by = c.by || ''; if (c.name && !d.name) x.name = c.name;
         if (!c.category) { x.status = 'review'; x.ask = 'category'; x.reason = c.reason; x.guess = c.guess || ''; x.vague = !e.party || PG.test(e.party); }
       }
-      if (d.share != null && d.share >= 0 && d.share <= x.amount) { x.share = d.share; x.split = true; }
       return x;
     });
 
@@ -487,15 +485,15 @@
     entries.forEach(e => { const f = (decisions[e.id] || {}).fixed; e.fixed = f != null ? f : e.fixed != null ? e.fixed : isFixed(e); });
 
     // 6) 받은 돈을 이어 둔 결제에 채움. 미리 걷은 돈도, 여러 결제에 걸친 돈도 됨(오래된 결제부터).
-    //    내 몫을 정해 둔 결제는 나머지(받을 돈)만 채우고, 아니면 받은 만큼 내 몫이 줄어듦. 다 채우고 남은 돈은 '송금·정산'에서 뺌
-    const byId = {}; entries.forEach(e => { byId[e.id] = e; if (e.dir === 'out') { if (e.group) e.share = e.amount; if (e.share === e.amount) e.split = false; e.owes = e.split ? e.amount - e.share : 0; } });
+    //    받은 만큼 내 몫이 줄어듦. 다 채우고 남은 돈은 '송금·정산'에서 뺌
+    const byId = {}; entries.forEach(e => { byId[e.id] = e; });
     entries.filter(e => e.settles).forEach(i => {
       const to = [].concat(i.settles).map(id => byId[id]).filter(p => p && p.dir === 'out').sort((a, b) => new Date(a.at) - new Date(b.at));
       if (!to.length) { i.status = 'review'; i.ask = 'income'; i.reason = '연결했던 결제가 사라졌어요'; delete i.settles; i.category = ''; return; }
       i.settles = to.map(p => p.id); i.left = i.amount; let left = i.amount;
       to.forEach(p => {
-        const cut = Math.min(p.split ? p.owes : p.share, left); if (!cut) return;
-        left -= cut; if (p.split) p.owes -= cut; else p.share -= cut; p.settled.push({ id: i.id, amount: cut, name: i.name });
+        const cut = Math.min(p.share, left); if (!cut) return;
+        left -= cut; p.share -= cut; p.settled.push({ id: i.id, amount: cut, name: i.name });
       });
       i.left = left; // 아직 다른 결제에 이을 수 있는 돈
       if (left > 0) { i.share = left; i.offset = true; i.category = NET; }

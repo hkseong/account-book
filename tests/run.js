@@ -109,7 +109,6 @@ eq('페이 결제와 은행 출금 짝', brief(B([N('hana', '01T12:00', '출금 
     eq('미리 걷은 돈도 채우고, 남은 돈은 정산에서 뺌', [get(one, 'p').share, get(one, 'c').share, Core.month(one.entries, '2026-07').cats.find(c => c.name === Core.NET).total], [0, 20000, -20000]);
     eq('이어도 합계는 그대로', [tot(go({})), tot(one)], [30000, 30000]);
     const two = go({ a: { settles: 'p' }, b: { settles: 'p' }, c: { settles: ['q', 'p'] } }); eq('남은 돈은 다음 결제로', [get(two, 'p').share, get(two, 'q').share, tot(two)], [0, 30000, 30000]);
-    const cut = go({ p: { category: '여가', share: 25000 }, a: { settles: 'p' } }); eq('내 몫을 정했으면 받을 돈만 줄어듦', [get(cut, 'p').share, get(cut, 'p').owes], [25000, 35000]);
     const adv = B([N('kb', '01T10:00', '입금 40,000원', '김하나', 'in1')], [], { in1: { category: Core.NET } }); eq('미리 걷은 돈으로 표시', [adv.review.length, Core.sum(Core.flow(adv.entries))], [0, -40000]);
   }
   eq('정산을 결제 제외 뒤에도 깨지지 않음', B(raws.slice(1), [], { back: { settles: 'meal' } }).review.length, 1);
