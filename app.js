@@ -13,7 +13,7 @@
     const r = await fetch(to, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ pin: key, ...body }) });
     const j = await r.json(); if (!j.ok) throw new Error(j.error || '서버 오류'); return j;
   }
-  const rebuild = () => { const d = S.data; S.book = C.build(d.raws, d.rules, d.decisions, d.old, S.sec ? Assets.flows(S.sec) : [], (d.assets || []).flatMap(a => a.feed || [])); S.worth = Assets.build(S.sec, d.raws, d.assets, today().date, d.old); };
+  const rebuild = () => { const d = S.data; S.book = C.build(d.raws, d.rules, d.decisions, d.old, S.sec ? Assets.flows(S.sec) : [], d.assets || []); S.worth = Assets.build(S.sec, d.raws, d.assets, today().date, d.old); };
 
   // 누른 것은 먼저 화면에 반영하고 저장은 뒤에서 차례로 함. 서버 답이 오면 그 위에 아직 못 보낸 것을 다시 얹음
   let queue = [], sending = null, safe = '', busy = false, turn = 0; // turn: 저장이 끼어들었는지

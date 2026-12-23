@@ -122,7 +122,7 @@ function sendLater() {
 }
 
 function pushNow_(ids) {
-  const all = readAll_(300), book = Core.build(all.raws, all.rules, all.decisions, [], [], all.assets.flatMap(a => a.feed || [])), gone = [];
+  const all = readAll_(300), book = Core.build(all.raws, all.rules, all.decisions, [], [], all.assets), gone = [];
   ids.forEach(id => {
     const r = Core.reply(book, id); if (!r.show) return;
     subs_().forEach(s => { try { const c = sendOne_(s, r.show, r.ask ? '눌러서 분류를 골라주세요' : r.sub, id); if (c === 404 || c === 410) gone.push(s.endpoint); } catch (err) { console.log('푸시 실패: ' + err.message); } });

@@ -116,7 +116,7 @@ window.Sheets = (S, V) => {
     const raw = rawBox(rawText(e)), when = `${dayName(e.date)} ${e.time}`;
     if (e.dir === 'in') return show('받은 돈', received(e, `${when} · ${C.via(e)}`) + raw);
     const got = e.settled.reduce((s, x) => s + x.amount, 0);
-    show('내역', top(amountOf(e), '', [when, e.pay || C.APPS[e.app].name, e.months ? `${e.months}개월 할부` : '', e.move && e.hidden ? '계좌 이동' : e.hidden ? `지출 아님, ${e.by}` : e.by].filter(Boolean).join(' · '))
+    show('내역', top(amountOf(e), '', [when, e.pay || C.APPS[e.app].name, e.months ? `${e.months}개월 할부` : '', e.move && e.hidden ? (e.by === '저축·투자' ? e.by : '계좌 이동') : e.hidden ? `지출 아님, ${e.by}` : e.by].filter(Boolean).join(' · '))
       + (!e.amount || e.cur ? field('fAmt', '원화 금액', `inputmode="numeric" value="${e.amount || ''}"`) : '') + field('fName', '이름', `value="${esc(e.name)}"`)
       + `<div class="lb">분류</div><div id="fCats">${cats(form.cat, 'fc')}</div>`
       + (e.amount ? field('fShare', '내 몫', `inputmode="numeric" value="${e.share.toLocaleString()}"`, `<div class="people">${chips([[1, '전부 내 돈']], e.share === e.amount ? 1 : 0, 'split').replace(' wrap', '')}<input class="field" id="fPeople" inputmode="numeric" maxlength="3" placeholder="16" aria-label="나눈 사람 수"><span class="sub">명이 똑같이 나눔</span></div>`)

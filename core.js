@@ -234,14 +234,15 @@
     return { rows: (old || []).filter(r => seen[twin(r)] === r.id && (r.b == null || kst(r.at).date < start)), logs };
   }
 
-  /** 통장 이름 → 은행 이름. 뱅크샐러드는 은행이 아니라 상품 이름을 적음('저축예금'은 하나은행 통장). 적금·청약은 저축이라 빈 값 */
-  const bankOf = p => /적금|청약/.test(p) ? '' : /국민|KB/i.test(p) ? '국민은행' : /하나|^저축예금$/.test(p) ? '하나은행' : /토스뱅크/.test(p) ? '토스뱅크' : '';
+  /** 통장 이름 → 은행 이름. 뱅크샐러드는 은행이 아니라 상품 이름을 적음('저축예금'은 하나은행 통장). 적금과 청약은 그대로 */
+  const SAVE = '저축·투자', saveOf = s => /청약/.test(s) ? '청약' : /적금/.test(s) ? '적금' : '';
+  const bankOf = p => saveOf(p) ? saveOf(p) : /국민|KB/i.test(p) ? '국민은행' : /하나|^저축예금$/.test(p) ? '하나은행' : /토스뱅크/.test(p) ? '토스뱅크' : '';
   /** 이름에서 '토스 홍길동'의 토스처럼 보낸 앱을 뗌 */
   const bare = n => keyOf(String(n).replace(/^(토스|토뱅|카카오페이)\s+/, ''));
   /** 내 계좌 사이를 옮긴 돈 한 줄. 쓴 돈이 아니라 보여주기만 함. ids: 이 줄로 합쳐진 거래들 */
-  function transfer(x, from, to, ids) {
+  function transfer(x, from, to, ids, by) {
     const k = kst(x.at);
-    return { id: x.id, at: x.at, date: k.date, ym: k.ym, time: k.time, dow: k.dow, dir: 'out', kind: 'move', amount: x.amount, share: x.amount, party: x.party, name: `${from} → ${to}`, note: '', category: '', settled: [], status: 'ok', hidden: true, move: true, ids };
+    return { id: x.id, at: x.at, date: k.date, ym: k.ym, time: k.time, dow: k.dow, dir: 'out', kind: 'move', amount: x.amount, share: x.amount, party: x.party, name: `${from} → ${to}`, note: '', category: '', settled: [], status: 'ok', hidden: true, move: true, by: by || '계좌 이동', ids };
   }
 
   /** 가져온 기록 해석. 몇백 건을 하나씩 묻지 않고, 모르는 상대는 묶어서 한 번만 물음 */
@@ -256,7 +257,7 @@
         if (r.c !== '내계좌이체' && q.c !== '내계좌이체' && !/예금|적금|저축|청약/.test((r.out ? q : r).p)) continue;
         drop(r, '내 계좌끼리 이체'); drop(q, '내 계좌끼리 이체');
         const [o, i] = r.out ? [r, q] : [q, r], from = bankOf(o.p), to = bankOf(i.p);
-        if (from && to) moves.push(transfer({ id: o.id, at: o.at, amount: o.amt, party: o.n }, from, to, [o.id, i.id]));
+        if (from && to) moves.push(transfer({ id: o.id, at: o.at, amount: o.amt, party: o.n }, from, to, [o.id, i.id], saveOf(from + to) && SAVE));
       }
     });
     // 2) 결제와 그 취소
@@ -296,6 +297,7 @@
         if (!r.out && c.category === NET) x.offset = true;
         return cat(c.category, '내 규칙');
       }
+      if (r.out && (/^\d{10,}$/.test(r.n) || /\d+-\d+회차$/.test(r.n))) return moved(SAVE, /회차$/.test(r.n) ? '청약' : '적금'); // 자동이체
       if (r.c === '내계좌이체' && KAKAO.test(r.p)) return moved('내 계좌로 이체', '내 은행 계좌');
       if (r.c === '내계좌이체') return moved('내 계좌로 이체', KAKAO.test(r.n) ? '카카오페이' : '');
       if (r.t === '수입') {
@@ -313,7 +315,6 @@
         if (!KAKAO.test(r.p)) ask(x, r, r.out ? '보낸 돈이에요. 무엇이었나요?' : '받은 돈이에요. 무엇이었나요?');
         return x;
       }
-      if (r.out && (/^\d{10,}$/.test(r.n) || /\d+-\d+회차$/.test(r.n))) return hide('저축·투자'); // 적금·청약 자동이체
       if (r.n === '송금 내역') { x.person = true; return cat(NET, '사람끼리 송금'); }
       if (!r.out) x.offset = true; // 짝을 못 찾은 환불은 그 분류에서 뺌
       if (PG.test(r.n) && /결제\/충전|카드/.test(r.s) && !c.category) { x.vague = true; if (r.out) ask(x, r, '결제대행사 이름만 남아 있어요. 어디였나요?'); return x; }
@@ -343,12 +344,12 @@
   const mentions = (r, words) => { const t = keyOf([r.title, r.subtitle, r.body, r.n].filter(Boolean).join(' ')); return words.some(w => keyOf(w).length >= 2 && t.includes(keyOf(w))); };
 
   /** 알림(+ 가져온 과거 내역) 전체 → 가계부. sec: 증권 계좌 입출금(assets.js의 flows). 내 은행과 오간 돈을 알아보는 데만 씀.
-   *  saving: 내 적금·청약으로 가는 이체에 찍히는 글자들. 알림에 이 글자가 있으면 지출이 아니라 저축 */
+   *  saving: 직접 적은 자산 [{ name, feed }]. feed(이체에 찍히는 글자)가 알림에 있으면 지출이 아니라 그 자산으로 간 저축 */
   function build(raws, rules, decisions, old, sec, saving) {
     rules = (rules || []).map(nowName); old = tidyOld(old, decisions).rows; decisions = Object.fromEntries(Object.entries(decisions || {}).map(([k, v]) => [k, nowName(v)]));
     const ev = raws.map(parse).sort((a, b) => new Date(a.at) - new Date(b.at) || (a.id < b.id ? -1 : 1));
     ev.forEach(e => { e.t = +new Date(e.at); e.src = [e.id]; const d = decisions[e.id]; if (d && d.amount > 0) { e.amount = d.amount; if (e.kind === 'unread') { e.kind = 'pay'; } } });
-    if (saving && saving.length) { const byRaw = {}; raws.forEach(r => { byRaw[r.id] = r; }); ev.forEach(e => { e.saving = e.type === 'bank' && e.dir === 'out' && mentions(byRaw[e.id], saving); }); }
+    if (saving && saving.length) { const byRaw = {}; raws.forEach(r => { byRaw[r.id] = r; }); ev.forEach(e => { const o = e.type === 'bank' && e.dir === 'out' && saving.find(o => mentions(byRaw[e.id], o.feed || [])); e.saving = o ? saveOf(o.name) || o.name : ''; }); }
     const skipped = ev.filter(e => e.kind === 'skip'), unread = ev.filter(e => e.kind === 'unread' && !(decisions[e.id] || {}).hidden);
     const gone = overlap(ev, old.filter(r => r.s !== '증권'), decisions, rules);
     // 비상금(CMA)에서 내 은행으로 옮긴 돈인데 은행 알림이 늦게 온 경우
@@ -430,9 +431,10 @@
       if (own.hide && !d.category) { x.hidden = true; x.by = own.why || '내 규칙'; return x; }
       if (own.parts && !d.category) x.parts = own.parts;
       if (own.fixed != null) x.fixed = own.fixed;
-      if (e.saving && !d.category) { x.hidden = true; x.by = '저축·투자'; return x; }
+      const save = e.type === 'bank' && e.kind === 'move' && !CARD_BILL.test(e.party) ? saveOf(e.party) : '';
+      if ((e.saving || save) && !d.category) { x.hidden = true; x.move = true; x.by = SAVE; if (!d.name) x.name = `${APPS[e.app].name} → ${save || e.saving}`; return x; }
       if (e.type === 'bank' && e.kind === 'move' && !d.category && (CARD_BILL.test(e.party) || INVEST.test(e.party))) {
-        x.hidden = true; x.bill = CARD_BILL.test(e.party); x.by = x.bill ? '카드대금' : '저축·투자'; return x;
+        x.hidden = true; x.bill = CARD_BILL.test(e.party); x.by = x.bill ? '카드대금' : SAVE; return x;
       }
       if (d.category) { x.category = d.category; x.by = '직접 지정'; }
       else if (e.manualCat) { x.category = RENAMED[e.manualCat] || e.manualCat; x.by = '직접 입력'; }
@@ -547,6 +549,7 @@
       return { show: book.unread.some(x => x.id === id) ? '읽지 못한 알림이에요' : '', ask: true };
     }
     const amt = (e.dir === 'in' ? '+' : '') + (e.amount ? won(e.whole || e.amount) : e.cur.code + ' ' + e.cur.amount), shop = mine.length > 1 ? e.party : e.name;
+    if (e.hidden && e.move) return { show: `${amt} · ${e.name}`, sub: e.by };
     if (e.hidden) return { show: `${amt} · 지출 아님`, sub: `${shop} · ${e.by}` };
     if (e.status !== 'review') return { show: `${amt} · ${mine.length > 1 ? mine.map(x => `${x.category} ${won(x.amount)}`).join(', ') : e.category}`, sub: shop };
     return { show: `${amt} · ${shop}`, ask: true };
