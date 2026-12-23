@@ -48,7 +48,7 @@ const B = (raws, rules, dec) => Core.build(raws, rules, dec);
   eq('고정비 표시', [one('월세').fixed, one('넷플릭스').fixed, one('김밥천국').fixed, one('김밥천국', [{ match: '김밥천국', category: '식비', fixed: true }]).fixed, one('넷플릭스', [], { c: { fixed: false } }).fixed], [true, true, false, true, false]);
   const say = (raws, id, rules) => Core.reply(Core.build(raws, rules || [], {}), id);
   eq('푸시: 카드 승인과 겹친 출금은 조용히', say([N('kbcard', '01T12:00', '9,000원 결제', '김밥천국', 'a'), N('kb', '01T12:01', '출금 9,000원', '체크카드 잔액 91,000원', 'b')], 'b').show, '');
-  eq('푸시: 내 계좌끼리', say([N('hana', '01T12:00', '출금 9,000원', '홍길동', 'a'), N('kb', '01T12:00', '입금 9,000원', '홍길동', 'b')], 'a').show, '9,000원 · 지출 아님');
+  eq('푸시: 내 계좌끼리', say([N('hana', '01T12:00', '출금 9,000원', '홍길동', 'a'), N('kb', '01T12:00', '입금 9,000원', '홍길동', 'b')], 'a').show, '9,000원 · 하나은행 → 국민은행');
   eq('사람일 수 있는 이름은 규칙으로 안 만듦', ['홍길동', '토스 홍길동', '쿠팡', '나이스페이', '행복한 가게'].map(p => Core.learnable(one(p))), [false, false, false, false, true]);
 }
 // 실제 양식 (2026-12-23 확인, 토스로 하나→국민 이체). 이름·계좌·잔액은 바꿔 적음. 하나은행은 전각 공백(\u3000)을 씀
@@ -76,9 +76,9 @@ eq('같은 은행의 다른 계좌는 잔액을 섞지 않음', B([N('auto', '23
   const o2 = N('auto', '23T20:23', '출금 100원', '홍*동님 12/23 20:23 123456-**-***789 토스홍길동 오픈뱅킹출금 100 잔액499,780', 'o2'), i2 = N('auto', '23T20:23', '', '입금 100원 홍길동  잔액 640,000원\n12/23 20:23 163-******-12345', 'i2');
   eq('이름 뒤에 금액이 남지 않음', Core.parse(o2).party, '토스홍길동');
   eq('내 이름이어도 짝이 없으면 물음', B([o2]).review.length, 1);
-  eq('짝이 오면 지출 아님', Core.reply(B([o2, i2]), 'o2').show, '100원 · 지출 아님');
+  eq('짝이 오면 지출 아님', Core.reply(B([o2, i2]), 'o2').show, '100원 · 국민은행 → 하나은행');
   eq('남에게 보낸 돈은 물음', B([N('auto', '23T20:23', '출금 100원', '홍*동님 12/23 20:23 123456-**-***789 토스김철수 오픈뱅킹출금 100 잔액499,780', 'o3')]).review.length, 1);
-  eq('1원 이체 푸시', [Core.reply(r1, 'o1').show, Core.reply(r1, 'i1').show, Core.reply(B([i1]), 'i1').show], ['1원 · 지출 아님', '', '']);
+  eq('1원 이체 푸시', [Core.reply(r1, 'o1').show, Core.reply(r1, 'i1').show, Core.reply(B([i1]), 'i1').show], ['1원 · 국민은행 → 하나은행', '', '']);
 }
 eq('은행을 모르는 알림은 추측하지 않음', real('공지', '점검이 있습니다').slice(0, 2), ['auto', 'unread']);
 const brief = r => r.entries.map(e => [e.name, e.dir, e.amount, e.share, e.category, e.status]);
@@ -243,6 +243,22 @@ load('assets.js');
     const k = Core.build([], [], {}, [{ id: 'k', at: '2026-10-01T10:00:00Z', t: '지출', c: '금융', s: '은행', n: '송금 내역', a: -5000, p: '카카오페이 머니' }]).entries[0]; eq('카카오페이로 보낸 돈은 그렇게 적음', [k.name, Core.via(k)], ['카카오페이 송금', '카카오페이']);
     const lost = [{ match: '세무서', dir: 'in', hide: true, why: '기억 안 남', until: '2027-01-01T00:00:00Z' }], tax = [{ id: 'z', at: '2026-06-09T01:00:00Z', t: '이체', c: '이체', s: '', n: '세무서', a: 64000, p: '저축예금' }];
     eq('기억 안 남도 다시 고칠 수 있음', Core.build([], lost, { z: { income: true, name: '세금 환급' } }, tax).entries.map(e => [e.name, e.category, e.hidden]), [['세금 환급', '수입', false]]);
+  }
+  { // 계좌 이동, 나눠 적기, 밥값 정산
+    const R = (id, at, a, n, p, c) => ({ id, at: `2026-10-${at}:00Z`, t: '이체', c: c || '내계좌이체', s: '', n, a, p }), K = 'KB국민ONE통장-보통예금';
+    const mv = Core.build([], [], {}, [R('a', '10T10:00', -5000, '토스 홍길동', '저축예금'), R('b', '10T10:00', 5000, '홍길동', K), R('c', '11T10:00', -7000, '토스 홍길동', '저축예금'), R('d', '12T10:00', -9000, '토스 홍길동', K)], [{ at: '2026-10-11T10:01:00Z', acct: 'CMA', dir: 'in', amount: 7000 }]);
+    eq('두 통장이 다 보이면 한 줄로', mv.moves.map(m => [m.name, m.amount, m.ids]), [['하나은행 → 국민은행', 5000, ['a', 'b']]]);
+    eq('한쪽만 보이는 이체', mv.entries.map(e => [e.name, e.hidden, e.move]), [['하나은행 → CMA', true, true], ['국민은행 → 내 다른 계좌', true, true]]);
+    eq('계좌 이동은 쓴 돈이 아님', Core.sum(Core.flow(mv.entries.concat(mv.moves))), 0);
+    const P = (id, at, text, who, app) => N(app || 'kb', at, text, who, id), meal = P('m', '05T12:00', '체크카드 결제 100,000원', '김밥천국'), back = at => P('b', at, '입금 75,000원', '홍길동 | 잔액 80,000원');
+    const go = (raws, dec) => { const r = Core.build(raws, [{ match: '김밥천국', category: '식비' }], dec || {}, [R('z', '01T10:00', -1000, '토스 홍길동', '저축예금')]); return r; };
+    const mine = r => [r.entries.find(e => e.id === 'm').share, Core.month(r.entries, '2026-12').total], D = { b: { settles: ['m'], done: true }, m: { done: true } };
+    eq('밥값 10만, 나중에 7만 5천 입금', mine(go([meal, back('06T12:00')], D)), [25000, 25000]);
+    eq('입금이 먼저여도 같음', mine(go([back('04T12:00'), meal], D)), [25000, 25000]);
+    const pay = ['가나다', '라마바', '사아자'].map((n, i) => N('kakaopay', `05T13:0${i}`, `${n}님이 25,000원을 보냈어요`, '카카오페이', 'k' + i)), both = go([meal, ...pay, back('05T14:00')], { k0: { settles: ['m'] }, k1: { settles: ['m'] }, k2: { settles: ['m'] } });
+    eq('카카오페이 알림도 왔으면 은행으로 옮긴 돈은 다시 안 셈', [mine(both), both.entries.some(e => e.id === 'b')], [[25000, 25000], false]);
+    const sp = [[400000, [300000, 100000]], [450000, [300000, 0, 150000]], [600000, [300000, 180000, 120000]]].map(([a, [x, y, z]]) => ({ match: '토스 홍길순', dir: 'out', category: '교통', name: '차 할부', min: a, max: a, split: [{ amount: x, category: '교통', name: '차 할부' }, { amount: y, category: '교통', name: '자동차 보험' }, { amount: z || 0, category: '주거', name: '기숙사비' }] }));
+    eq('금액마다 다르게 나눔', [400000, 450000, 600000].map(a => Core.build([], sp, {}, [R('s', '20T10:00', -a, '토스 홍길순', K, '이체')]).entries.map(e => e.share)), [[300000, 100000], [300000, 150000], [300000, 180000, 120000]]);
   }
   eq('증권 연결이 없어도 계산', Assets.build(null, b, [], '2026-12-02').total, 5000);
 }

@@ -92,6 +92,7 @@ window.Sheets = (S, V) => {
   }
   /** 푸시를 눌러서 열었을 때: 그 결제만 바로 */
   function quick(id) {
+    const m = S.book.moves.find(x => x.ids.includes(id)); if (m) return moved(m);
     const x = S.book.internal.find(i => i.id === id), e = find(id) || (x && S.book.entries.find(o => (o.src || []).includes(id))); // 카드 승인과 겹친 출금은 그 결제를 보여줌
     if (!e && x) { const k = C.kst(x.at); return open('지출 아님', top(won(x.amount), x.party, `${dayName(k.date)} ${k.time}`) + `<p class="say2"><b>${esc(x.why)}</b>로 보고 쓴 돈에 넣지 않았어요. 따로 고를 것은 없어요.</p><button type="button" class="primary" data-act="close">알겠어요</button>`); }
     if (!e) return S.book.unread.some(u => u.id === id) ? review() : S.toast('그 기록을 찾지 못했어요');
@@ -105,8 +106,9 @@ window.Sheets = (S, V) => {
   }
 
   // ───────── 내역 하나 ─────────
+  const moved = m => open('계좌 이동', top(won(m.amount), m.name, `${dayName(m.date)} ${m.time}`) + '<p class="say2">내 계좌끼리 옮긴 돈이라 쓴 돈에 넣지 않았어요.</p><button type="button" class="primary" data-act="close">알겠어요</button>');
   function edit(id) {
-    const e = find(id); if (!e) return; const keep = flow;
+    const e = find(id); if (!e) { const m = S.book.moves.find(x => x.id === id); return m && moved(m); } const keep = flow;
     const show = (t, b) => { open(t, b); flow = keep; };
     if (e.whole) return show('나눠 적은 결제', top(won(e.whole), e.party, `${dayName(e.date)} ${e.time} · 규칙대로 나눴어요`) + S.book.entries.filter(x => x.id === id).map(x => `<div class="it">${tile(x.category)}<span class="tx"><b>${esc(x.name)}</b><small>${esc(x.category)}</small></span><span class="am">${won(x.amount)}</span></div>`).join('') + `<div class="err"></div><button type="button" class="second" data-hide="${id}">지출에서 빼기</button>`);
     const canRule = e.party && !e.person && e.party !== '카카오페이' && e.app !== 'manual', pg = C.PG.test(e.party), mix = C.mixed(e.party);
@@ -114,7 +116,7 @@ window.Sheets = (S, V) => {
     const raw = rawBox(rawText(e)), when = `${dayName(e.date)} ${e.time}`;
     if (e.dir === 'in') return show('받은 돈', received(e, `${when} · ${C.via(e)}`) + raw);
     const got = e.settled.reduce((s, x) => s + x.amount, 0);
-    show('내역', top(amountOf(e), '', [when, e.pay || C.APPS[e.app].name, e.months ? `${e.months}개월 할부` : '', e.hidden ? `지출 아님, ${e.by}` : e.by].filter(Boolean).join(' · '))
+    show('내역', top(amountOf(e), '', [when, e.pay || C.APPS[e.app].name, e.months ? `${e.months}개월 할부` : '', e.move && e.hidden ? '계좌 이동' : e.hidden ? `지출 아님, ${e.by}` : e.by].filter(Boolean).join(' · '))
       + (!e.amount || e.cur ? field('fAmt', '원화 금액', `inputmode="numeric" value="${e.amount || ''}"`) : '') + field('fName', '이름', `value="${esc(e.name)}"`)
       + `<div class="lb">분류</div><div id="fCats">${cats(form.cat, 'fc')}</div>`
       + (e.amount ? field('fShare', '내 몫', `inputmode="numeric" value="${e.share.toLocaleString()}"`, `<div class="people">${chips([[1, '전부 내 돈']], e.share === e.amount ? 1 : 0, 'split').replace(' wrap', '')}<input class="field" id="fPeople" inputmode="numeric" maxlength="3" placeholder="16" aria-label="나눈 사람 수"><span class="sub">명이 똑같이 나눔</span></div>`)

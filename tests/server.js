@@ -76,7 +76,7 @@ ok('보내는 형식', sent[0][1].headers['Content-Encoding'] === 'aes128gcm' &&
   const out = () => say('출금 100원', '홍*동님 12/03 13:30 123456-**-***789 토스홍길동 오픈뱅킹출금 100 잔액499,780');
   said.length = 0; out(); say('', '입금 100원 홍길동  잔액 640,000원\n12/03 13:30 163-******-12345');
   ok('폰을 기다리게 하지 않고 예약은 하나만', !slept && !said.length && triggers.length === 1);
-  go(); ok('입금이 뒤따라오면 지출 아님 한 번만', said.length === 1 && said[0].notification.title === '100원 · 지출 아님' && !triggers.length && props.PUSH_QUEUE === '[]');
+  go(); ok('입금이 뒤따라오면 어디로 옮겼는지 한 번만', said.length === 1 && said[0].notification.title === '100원 · 국민은행 → 하나은행' && !triggers.length && props.PUSH_QUEUE === '[]');
   clock += 20 * 60000; said.length = 0; out(); go(); ok('짝이 없으면 물음', said.length === 1 && /눌러서/.test(said[0].notification.body));
   clock += 20 * 60000; said.length = 0; out(); clock += 6 * 60000; out(); go(); ok('예약이 멈췄어도 다음 알림이 되살림', said.length === 2 && triggers.length === 0);
   Date.now = real; Utilities.sleep = wait;
