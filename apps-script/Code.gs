@@ -54,37 +54,46 @@ function notify_(req) {
   return req.log ? backlog_(req) : receive_(req);
 }
 
-/** 폰에 쌓아 둔 최근 알림(한 줄에 JSON 하나)을 통째로 받음. 전에 전송이 끊긴 알림이 다음 알림과 함께 들어옴.
- *  이미 받은 줄은 id로 걸러지고, 깨진 줄이 있어도 나머지는 저장함 */
+/** 폰에 쌓아 둔 최근 알림(한 줄에 JSON 하나)을 통째로 받음. 전에 전송이 끊긴 알림이 다음 전송과 함께 들어옴.
+ *  이미 받은 줄은 id로 걸러지고, 깨진 줄이 있어도 나머지는 저장함. 내용이 빈 줄(직접 실행, 다시 보내기)은 세지 않음 */
 function backlog_(req) {
-  let added = 0, bad = 0;
-  String(req.log).split(/\r?\n/).filter(l => l.trim()).slice(-30).forEach(l => {
-    try { if (receive_({ app: req.app, ...JSON.parse(l) }).result === '저장했습니다') added++; } catch (err) { bad++; console.log('못 읽은 줄: ' + err.message); }
-  });
+  let bad = 0; const skip = err => { bad++; console.log('못 읽은 줄: ' + err.message); return null; };
+  const lines = String(req.log).split(/\r?\n/).filter(l => l.trim()).map(l => { try { return JSON.parse(l); } catch (err) { return skip(err); } }).filter(x => x && (x.title || x.body)).slice(-30);
+  const added = save_(lines.map(x => { try { return read_({ app: req.app, ...x }); } catch (err) { return skip(err); } }).filter(Boolean));
   return { ok: true, result: `새로 ${added}건 저장`, added, bad };
 }
 
 function receive_(req) {
+  const n = read_(req); if (!n) return { ok: true, result: '인증 알림이라 저장하지 않음' };
+  return { ok: true, result: save_([n]) ? '저장했습니다' : '이미 받은 알림' };
+}
+
+/** 받은 내용을 저장할 모양으로. 인증번호·로그인 알림은 저장하지 않음(null) */
+function read_(req) {
   const app = String(req.app || '').trim().toLowerCase();
   if (!APP_KEYS.includes(app)) throw new Error('app 값은 ' + APP_KEYS.join(', ') + ' 중 하나여야 합니다.');
   const cut = s => String(s == null ? '' : s).normalize('NFC').slice(0, 1000);
   const n = { app, title: cut(req.title), subtitle: cut(req.subtitle), body: cut(req.body) };
   if (!n.title && !n.body) throw new Error('알림 내용이 비어 있습니다.');
-  // 인증번호·로그인 알림은 저장하지 않음
-  if (/인증\s*번호|OTP|일회용|비밀번호/i.test(n.title + n.subtitle + n.body)) return { ok: true, result: '인증 알림이라 저장하지 않음' };
+  if (/인증\s*번호|OTP|일회용|비밀번호/i.test(n.title + n.subtitle + n.body)) return null;
   const t = new Date(req.at);
   n.timeGuessed = !req.at || isNaN(t); // 시각을 못 받으면 서버 시각을 쓰고 표시해 둠
   n.at = (n.timeGuessed ? new Date() : t).toISOString();
   // 같은 알림의 재전송만 걸러냄. 시각이 다르면 내용이 같아도 별개 거래(세탁기 두 번 등)
   n.id = hash_([app, n.at, n.title, n.subtitle, n.body].join('\u0001'));
-  const out = locked_(() => {
+  return n;
+}
+
+/** 아직 없는 알림만 저장하고 푸시. 줄이 여럿이어도 시트는 한 번만 읽음. @returns 새로 저장한 수 */
+function save_(list) {
+  if (!list.length) return 0;
+  const fresh = locked_(() => {
     const sh = sheet_('noti'), last = sh.getLastRow(), from = Math.max(2, last - 499);
-    if (last > 1 && sh.getRange(from, 1, last - from + 1, 1).getValues().some(r => r[0] === n.id)) return { ok: true, result: '이미 받은 알림' };
-    append_(sh, n);
-    return { ok: true, result: '저장했습니다' };
+    const seen = new Set(last > 1 ? sh.getRange(from, 1, last - from + 1, 1).getValues().map(r => r[0]) : []);
+    return list.filter(n => !seen.has(n.id) && seen.add(n.id)).map(n => { append_(sh, n); return n; });
   });
-  if (out.result === '저장했습니다') try { pushFor_(n); } catch (err) { console.log('푸시 실패: ' + err.message); }
-  return out;
+  if (fresh.length) try { pushFor_(fresh); } catch (err) { console.log('푸시 실패: ' + err.message); }
+  return fresh.length;
 }
 
 function append_(sh, n) { sh.appendRow(line_(n)); }

@@ -35,6 +35,9 @@ ok('시각이 없으면 표시', post({ ...n, at: '', title: '=HYPERLINK("x")' }
   q = send([L(1, 5400), L(2, 57000), L(3, 5000)].join('\r\n')); ok('같은 묶음을 다시 보내도 늘지 않음', q.ok && q.added === 0 && count() === at0 + 3);
   q = send([L(4, 100), '{깨진 줄', L(5, 200)].join('\n')); ok('깨진 줄이 있어도 나머지는 저장', q.added === 2 && q.bad === 1);
   ok('묶음도 토큰 필요', !post({ action: 'notify', token: 'x', app: 'kb', log: L(6, 1) }).ok && count() === at0 + 5);
+  const blank = JSON.stringify({ title: '', subtitle: '', body: '', at: '' }); q = send([L(7, 300), ...Array(40).fill(blank)].join('\n')); ok('빈 줄이 많아도 밀린 알림이 묻히지 않음', q.added === 1 && q.bad === 0);
+  let reads = 0; const gr = sheets['알림'].getRange; sheets['알림'].getRange = function (...a) { reads++; return gr.apply(this, a); }; q = send(Array.from({ length: 30 }, (_, i) => L(i % 10, 1000 + i)).join('\n')); delete sheets['알림'].getRange;
+  ok('줄이 많아도 시트는 한 번만 읽음', q.added === 30 && reads === 1);
   sheets['알림'].r.splice(at0); }
 ok('수식 방지', sheets['알림'].r.every(r => !/^[=+]/.test(r[3]) && !/^[=+]/.test(r[4])));
 ok('PIN 없이 못 읽음', !post({ action: 'get' }).ok); const g = post({ action: 'get', pin: '123456' }); ok('읽기', g.ok && g.data.raws.length === 4 && g.data.raws.some(r => r.timeGuessed));
@@ -90,6 +93,10 @@ ok('보내는 형식', sent[0][1].headers['Content-Encoding'] === 'aes128gcm' &&
   go(); ok('입금이 뒤따라오면 어디로 옮겼는지 한 번만', said.length === 1 && said[0].notification.title === '100원 · 국민은행 → 하나은행' && !triggers.length && props.PUSH_QUEUE === '[]');
   clock += 20 * 60000; said.length = 0; out(); go(); ok('짝이 없으면 물음', said.length === 1 && /눌러서/.test(said[0].notification.body));
   clock += 20 * 60000; said.length = 0; out(); clock += 6 * 60000; out(); go(); ok('예약이 멈췄어도 다음 알림이 되살림', said.length === 2 && triggers.length === 0);
+  clock += 20 * 60000; said.length = 0; say('출금 8,500원', '홍*동님 12/03 13:30 123456-**-***789 김밥천국 FBS출금 8,500 잔액100,000');
+  ok('분류가 정해진 출금은 바로 알림', said.length === 1 && said[0].notification.title === '8,500원 · 식비' && !triggers.length);
+  clock += 20 * 60000; said.length = 0; say('출금 57,000원', '홍*동님 12/03 13:30 123456-**-***789 카카오페이 FBS출금 57,000 잔액43,000');
+  ok('카카오페이로 나간 돈도 바로 물음', said.length === 1 && /눌러서/.test(said[0].notification.body) && !triggers.length);
   Date.now = real; Utilities.sleep = wait;
 }
 UrlFetchApp.fetch = () => { throw new Error('x'); }; ok('푸시가 실패해도 저장은 됨', pay('2026-12-03T14:00:00+09:00', '체크카드 결제 1,000원', '김밥천국').ok); later(); UrlFetchApp.fetch = () => ({ getResponseCode: () => 410 });

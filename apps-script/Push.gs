@@ -95,15 +95,18 @@ const queue_ = q => JSON.parse(prop_('PUSH_QUEUE', q && JSON.stringify(q)) || '[
 const timers_ = () => ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'sendLater');
 
 /** 방금 저장한 알림을 폰에 알림. 여기서 실패해도 저장은 이미 끝난 뒤.
- *  은행 입출금은 상대 은행 알림이 뒤따라와 '내 계좌끼리'로 밝혀질 수 있어 나중에 보냄. 아이폰은 응답을 받아야
- *  다음 단축어를 돌리므로 여기서 기다리면 뒤 알림도 못 옴 → 줄만 세워 두고 바로 응답, 보내는 건 예약 실행(sendLater) */
-function pushFor_(n) {
+ *  분류가 정해졌으면 바로 보냄. 아직 모르는 은행 입출금만 상대 은행 알림이 뒤따라와 '내 계좌끼리'로 밝혀질 수 있어 나중에 보냄
+ *  (카카오페이로 나간 돈은 짝이 될 수 없어 바로). 아이폰은 응답을 받아야 다음 단축어를 돌리므로 여기서 기다리면 뒤 알림도
+ *  못 옴 → 줄만 세워 두고 바로 응답, 보내는 건 예약 실행(sendLater). 예약은 구글 사정으로 1~2분 늦게 돌기도 함 */
+function pushFor_(list) {
   if (!subs_().length) return;
-  const e = Core.parse(n); if (e.type !== 'bank' || !['move', 'pay'].includes(e.kind)) return pushNow_([n.id]);
+  const mayPair = n => { const e = Core.parse(n); return e.type === 'bank' && ['move', 'pay'].includes(e.kind) && e.party !== '카카오페이'; };
+  const maybe = new Set(list.filter(mayPair).map(n => n.id)), wait = pushNow_(list.map(n => n.id), maybe);
+  if (!wait.length) return;
   const now = Date.now();
   locked_(() => {
     const q = queue_(), stuck = q.some(x => now - x.t > 5 * 60000); // 예약이 실패해 남은 것
-    queue_(q.concat({ id: n.id, t: now }));
+    queue_(q.concat(wait.map(id => ({ id, t: now }))));
     const old = timers_(); if (old.length && !stuck) return;
     old.forEach(t => ScriptApp.deleteTrigger(t));
     ScriptApp.newTrigger('sendLater').timeBased().after(PAIR_WAIT).create();
@@ -121,11 +124,13 @@ function sendLater() {
   }
 }
 
-function pushNow_(ids) {
-  const all = readAll_(300), book = Core.build(all.raws, all.rules, all.decisions, [], [], all.assets), gone = [];
+/** @param maybe 아직 물어볼 상태면 보내지 않고 돌려줄 id들 */
+function pushNow_(ids, maybe) {
+  const all = readAll_(300), book = Core.build(all.raws, all.rules, all.decisions, [], [], all.assets), gone = [], wait = [];
   ids.forEach(id => {
-    const r = Core.reply(book, id); if (!r.show) return;
+    const r = Core.reply(book, id); if (r.ask && maybe && maybe.has(id)) { wait.push(id); return; } if (!r.show) return;
     subs_().forEach(s => { try { const c = sendOne_(s, r.show, r.ask ? '눌러서 분류를 골라주세요' : r.sub, id); if (c === 404 || c === 410) gone.push(s.endpoint); } catch (err) { console.log('푸시 실패: ' + err.message); } });
   });
   if (gone.length) prop_('PUSH_SUBS', JSON.stringify(subs_().filter(s => !gone.includes(s.endpoint)))); // 앱을 지운 기기
+  return wait;
 }
