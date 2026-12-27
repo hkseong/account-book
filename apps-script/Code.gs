@@ -51,6 +51,20 @@ function doPost(e) {
 function notify_(req) {
   const saved = PropertiesService.getScriptProperties().getProperty('NOTI_TOKEN');
   if (!saved || req.token !== saved) throw new Error('token이 맞지 않습니다.');
+  return req.log ? backlog_(req) : receive_(req);
+}
+
+/** 폰에 쌓아 둔 최근 알림(한 줄에 JSON 하나)을 통째로 받음. 전에 전송이 끊긴 알림이 다음 알림과 함께 들어옴.
+ *  이미 받은 줄은 id로 걸러지고, 깨진 줄이 있어도 나머지는 저장함 */
+function backlog_(req) {
+  let added = 0, bad = 0;
+  String(req.log).split(/\r?\n/).filter(l => l.trim()).slice(-30).forEach(l => {
+    try { if (receive_({ app: req.app, ...JSON.parse(l) }).result === '저장했습니다') added++; } catch (err) { bad++; console.log('못 읽은 줄: ' + err.message); }
+  });
+  return { ok: true, result: `새로 ${added}건 저장`, added, bad };
+}
+
+function receive_(req) {
   const app = String(req.app || '').trim().toLowerCase();
   if (!APP_KEYS.includes(app)) throw new Error('app 값은 ' + APP_KEYS.join(', ') + ' 중 하나여야 합니다.');
   const cut = s => String(s == null ? '' : s).normalize('NFC').slice(0, 1000);

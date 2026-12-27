@@ -28,6 +28,14 @@ ok('틀린 토큰 거부', !post({ ...n, token: 'x' }).ok); ok('토큰 없음 �
 ok('저장', post(n).ok); ok('재전송은 한 건', post(n).result === '이미 받은 알림'); ok('시각이 다르면 별개', post({ ...n, at: '2026-12-01T20:01:00+09:00' }).result === '저장했습니다');
 ok('은행 자동 구분용 auto 허용', post({ ...n, app: 'auto', at: '2026-12-01T19:00:00+09:00' }).ok); ok('모르는 앱 거부', !post({ ...n, app: 'zzz' }).ok); ok('인증번호 저장 안 함', /저장하지/.test(post({ ...n, title: '인증번호 123456' }).result));
 ok('시각이 없으면 표시', post({ ...n, at: '', title: '=HYPERLINK("x")' }).ok);
+{ // 전송이 끊겼던 알림은 다음 알림과 함께 들어옴
+  const count = () => sheets['알림'].r.length, L = (m, amt) => JSON.stringify({ title: `출금 ${amt}원`, subtitle: '', body: `카카오페이\n잔액 ${amt}`, at: `2026-12-03T19:0${m}:00+09:00` }), send = log => post({ action: 'notify', token, app: 'kb', log }), at0 = count();
+  post({ action: 'notify', token, app: 'kb', ...JSON.parse(L(1, 5400)) });
+  let q = send([L(1, 5400), L(2, 57000), L(3, 5000)].join('\n') + '\n'); ok('끊겼던 알림도 저장, 이미 받은 것은 그대로', q.added === 2 && count() === at0 + 3);
+  q = send([L(1, 5400), L(2, 57000), L(3, 5000)].join('\r\n')); ok('같은 묶음을 다시 보내도 늘지 않음', q.ok && q.added === 0 && count() === at0 + 3);
+  q = send([L(4, 100), '{깨진 줄', L(5, 200)].join('\n')); ok('깨진 줄이 있어도 나머지는 저장', q.added === 2 && q.bad === 1);
+  ok('묶음도 토큰 필요', !post({ action: 'notify', token: 'x', app: 'kb', log: L(6, 1) }).ok && count() === at0 + 5);
+  sheets['알림'].r.splice(at0); }
 ok('수식 방지', sheets['알림'].r.every(r => !/^[=+]/.test(r[3]) && !/^[=+]/.test(r[4])));
 ok('PIN 없이 못 읽음', !post({ action: 'get' }).ok); const g = post({ action: 'get', pin: '123456' }); ok('읽기', g.ok && g.data.raws.length === 4 && g.data.raws.some(r => r.timeGuessed));
 const id = g.data.raws[0].id; let s = post({ action: 'save', pin: '123456', items: [{ type: 'decide', id, value: { category: '생활비' } }, { type: 'rule', id: '', value: { match: '코인엠', category: '생활비' } }] });
