@@ -29,7 +29,7 @@
 
   // 이름만으로는 실제 가게를 알 수 없는 결제대행사
   const PG = /토스페이먼츠|나이스페이|NICE|이니시스|KCP|다날|페이코|네이버페이|카카오페이|헥토|세틀뱅크|갤럭시아|페이레터|KSNET|KICC|스마트로|한국정보통신|PAYU|나이스_?결제/i;
-  const KAKAO = /카카오\s*페이|kakao\s*pay|카카오머니/i;
+  const KAKAO = /카카오\s*페이(?!손(해|\s|$))|kakao\s*pay|카카오머니/i; // '카카오페이손(해보험)'은 카카오페이로 옮긴 돈이 아니라 보험료
   const TRANSIT = /티머니|마이비|캐시비|이즐|시내버스|지하철/;
   const CARD_BILL = /카드\s*대금|(하나|국민|KB)\s*카드(?!.*(결제|승인))/i;
   const INVEST = /증권|적금|예금|청약|펀드/;
@@ -594,13 +594,11 @@
     }).filter(Boolean).sort((a, b) => b.amount - a.amount);
   }
 
-  /** 최근 1년 고정비를 이름별로. 학기마다 내는 기숙사비처럼 매달이 아닌 것도 포함 */
-  function fixedCosts(entries, now) {
-    const by = {}, from = now - 365 * DAY;
-    spend(entries).filter(e => e.fixed && +new Date(e.at) >= from).forEach(e => { const k = keyOf(e.name); (by[k] = by[k] || []).push(e); });
-    const list = Object.values(by).map(l => { const last = l[l.length - 1]; return { name: last.name, category: last.category, n: l.length, total: sum(l), last: last.share, date: last.date }; }).sort((a, b) => b.total - a.total);
-    const first = entries.length ? +new Date(entries[0].at) : now, months = Math.max(1, Math.min(12, (now - Math.max(first, from)) / (30.4 * DAY))); // 기록이 1년이 안 되면 있는 기간으로 나눔
-    return { list, months, total: list.reduce((s, x) => s + x.total, 0) };
+  /** 다 지나간 최근 석 달의 고정비 한 달 평균. 오래된 요금제가 섞이지 않게 석 달만 봄. 기록이 모자라면 0 */
+  function fixedMonthly(entries, now) {
+    const ym = kst(now).ym, fixed = entries.filter(e => e.fixed);
+    if (!entries.length || kst(entries[0].at).ym >= shiftYm(ym, -3)) return 0;
+    return [3, 2, 1].reduce((s, i) => s + month(fixed, shiftYm(ym, -i)).total, 0) / 3;
   }
 
   // ───────── 결제 직후 푸시 ─────────
@@ -644,5 +642,5 @@
     return out.slice(0, 5);
   }
 
-  root.Core = { CATEGORIES, APPS, PG, NET, parse, build, fromBanksalad, flow, classify, month, recurring, insights, spend, sum, median, kst, daysIn, shiftYm, keyOf, won, norm, idOf, mentions, mixed, fixedCosts, reply, learnable, tidyOld, via, KAKAO };
+  root.Core = { CATEGORIES, APPS, PG, NET, parse, build, fromBanksalad, flow, classify, month, recurring, insights, spend, sum, median, kst, daysIn, shiftYm, keyOf, won, norm, idOf, mentions, mixed, fixedMonthly, reply, learnable, tidyOld, via, KAKAO };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

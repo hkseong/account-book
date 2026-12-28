@@ -232,6 +232,15 @@ load('assets.js');
     const pay = (at, a) => ({ at, date: at.slice(0, 10), dir: 'out', name: '통신비', share: a, amount: a, fixed: true, category: '구독·통신' }), T = 'T03:00:00Z';
     eq('요금이 바뀐 고정비도 다음 달을 예상', Core.recurring([pay('2026-07-26' + T, 18000), pay('2026-08-25' + T, 18000), pay('2026-09-26' + T, 50000), pay('2026-10-26' + T, 51000), pay('2026-11-25' + T, 51000)], Date.parse('2026-12-10' + T)).map(r => r.amount), [51000]);
   }
+  { // 카카오페이손해보험은 카카오페이가 아니라 보험. 고정비 평균은 다 지나간 석 달만
+    const n = (name, id) => N('auto', '25T14:29', '출금 5,400원', `홍*동님 12/25 14:29 123456-**-***789 ${name} FBS출금 5,400 잔액100,000`, id), rule = [{ match: '카카오페이손', starts: true, dir: 'out', category: '구독·통신', name: '폰 보험' }];
+    const b = Core.build([n('카카오페이손', 'a')], rule, {}).entries[0], k = Core.build([n('카카오페이', 'b')], rule, {}).entries[0];
+    eq('카카오페이손은 보험료로 읽음', [b.name, b.category, b.fixed, b.status], ['폰 보험', '구독·통신', true, 'ok']);
+    eq('카카오페이 결제는 그대로 물음', [k.party, k.status], ['카카오페이', 'review']);
+    const f = (ym, a) => ({ id: ym + a, at: ym + '-10T03:00:00Z', date: ym + '-10', ym, dir: 'out', name: '통신비', share: a, amount: a, fixed: true, category: '구독·통신', settled: [] }), now = Date.parse('2026-12-29T03:00:00Z');
+    eq('고정비 평균은 9~11월만', Core.fixedMonthly([f('2026-08', 900000), f('2026-09', 100), f('2026-10', 200), f('2026-11', 300), f('2026-12', 5000)], now), 200);
+    eq('석 달이 안 되면 평균 없음', Core.fixedMonthly([f('2026-09', 100), f('2026-10', 200)], now), 0);
+  }
   { // 은행에서 받은 내역(거래 뒤 잔액 b)과 뱅크샐러드 파일을 같이 넣은 경우
     const R = (at, a, p, n, t, b) => ({ id: Core.idOf(at + a + p + n + b), at: at + ':00+09:00', t: t || '지출', c: '', s: '', n, a, p, ...(b == null ? {} : { b }) });
     const bank = [R('2026-08-01T10:00', 50000, '하나은행', '급여', '수입', 150000), R('2026-08-10T10:00', -20000, '하나은행', '김밥천국', '지출', 130000), R('2026-09-02T10:00', -7000, '하나은행', '약국', '지출', 123000)];
