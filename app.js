@@ -62,7 +62,7 @@
     try {
       if (err) throw err; S.secErr = ''; S.sec = on ? Assets.fromSheet(raw) : null; store.set('abSec', on ? JSON.stringify(raw) : null); store.set('abNoSec', on ? null : '1');
       if (S.sec && !busy) {
-        const old = S.data.old || [], have = new Set(old.map(x => x.id)), rows = Assets.spent(Assets.flows(S.sec), S.data.raws, old, now()).filter(x => !have.has(x.id));
+        const old = S.data.old || [], have = new Set(old.map(x => x.id)), rows = Assets.spent(Assets.flows(S.sec), S.data.raws, old).filter(x => !have.has(x.id));
         if (rows.length) { busy = true; try { await sending; take((await post({ action: 'import', rows })).data); } finally { busy = false; } }
       }
     } catch (e) { S.secErr = e.message; }

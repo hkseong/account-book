@@ -189,7 +189,7 @@ load('assets.js');
   eq('넣은 돈', v.put, 1170000);
   eq('소급 조정된 분할 전 시세도 끊기지 않음', v.series.invest.filter(x => x.d >= '2026-11-03' && x.d <= '2026-11-05').map(x => Math.round(x.v)), [1101000, 1101840, 1162000]);
   eq('분포 합 = 투자', Math.round(v.holdings.reduce((s, h) => s + h.value, 0)), Math.round(v.invest));
-  const f = Assets.flows(sec), old = [{ id: 'k1', at: '2026-11-07T00:29:30Z', t: '이체', c: '내계좌이체', s: '', n: '홍길동', a: 50000, p: '저축예금' }], sp = Assets.spent(f, [], old, Date.parse('2026-12-01'));
+  const f = Assets.flows(sec), old = [{ id: 'k1', at: '2026-11-07T00:29:30Z', t: '이체', c: '내계좌이체', s: '', n: '홍길동', a: 50000, p: '저축예금' }], sp = Assets.spent(f, [], old);
   eq('비상금에서 바로 쓴 돈만 고름', sp.map(x => x.a), [-300000]);
   eq('다시 읽어도 같은 id', Assets.flows(Assets.fromSheet(raw))[1].id, f[1].id);
   const ask = Core.build([], [], {}, sp); eq('무엇인지 한 번 물음', ask.asks.map(g => [g.party, g.total]), [['CMA 출금', 300000]]);
@@ -198,6 +198,17 @@ load('assets.js');
   eq('은행에서 증권으로 옮긴 돈은 지출 아님', [mv.entries.length, mv.internal[0].why], [0, '내 증권 계좌와 이체']);
   const late = Core.build([N('hana', '03T10:00', '입금 300,000원', '홍길동')], [], {}, [{ ...sp[0], at: '2026-12-03T00:59:00Z' }], [{ id: 'z', at: '2026-12-03T00:59:00Z', acct: 'CMA', dir: 'out', amount: 300000 }]);
   eq('늦게 온 은행 알림과도 짝지음', [late.entries.length, late.asks.length], [0, 0]);
+  { // CMA에서 나간 돈은 바로 묻고, 내 계좌에 들어온 것이 나중에 밝혀지면 뺌
+    const cma = T('2026-12-03', 'CMA', '출금', '', 0, 0, '', 1, 100000, '문자자동 18:21 잔액=900000'), S = l => Assets.flows(Assets.fromSheet({ tickers: [], prices: [], trades: l })), f1 = S([cma]), rows = Assets.spent(f1, [], []);
+    const see = (raws, old, sec, d) => { const b = Core.build(raws, [], d || {}, old, sec); return [b.asks.length, b.entries.filter(e => !e.hidden && e.dir === 'out').length]; };
+    eq('나가자마자 바로 묻고, 답하기 전에는 지출에 안 넣음', [rows.length, ...see([], rows, f1)], [1, 1, 0]);
+    eq('분류하면 지출', see([], rows, f1, { [rows[0].id]: { category: '식비' } }), [0, 1]);
+    eq('내 은행 입금 알림이 늦게 오면 빠짐', see([N('kb', '03T18:22', '입금 100,000원', '홍길동 | 잔액 200,000원')], rows, f1), [0, 0]);
+    eq('다른 증권 계좌 입금 문자가 늦게 오면 빠짐', see([], rows, S([cma, T('2026-12-03', 'ISA', '입금', '', 0, 0, '', 1, 100000, '문자자동 18:23 잔액=100000')])), [0, 0]);
+    eq('은행 내역 파일로 나중에 밝혀져도 빠짐', see([], rows.concat({ id: 'k9', at: '2026-12-03T09:22:00Z', t: '이체', c: '내계좌이체', s: '', n: '홍길동', a: 100000, p: '저축예금' }), f1), [0, 0]);
+    { const two = Assets.spent(S([cma, T('2026-12-04', 'CMA', '출금', '', 0, 0, '', 1, 30000, '문자자동 10:00 잔액=870000')]), [], []); eq('CMA에서 보낸 돈은 적은 금액도 한 건씩 묻고 답도 그 건만', [see([], two, [])[0], ...see([], two, [], { [two[0].id]: { category: '식비' } })], [2, 1, 1]); }
+    eq('금액이 다른 입금은 상관없음', see([N('kb', '03T18:22', '입금 90,000원', '홍길동 | 잔액 200,000원')], rows, f1), [1, 0]);
+  }
   const auto = Assets.fromSheet({ tickers: [['QQ', '큐', 'USD', '']], prices: [['2026-11-02', 'USDKRW', 1000], ['2026-11-02', 'QQ', 10]], trades: [T('2026-11-02', '종합', '입금', '', 0, 0, '', 1, 50000, '문자자동 09:00 잔액=50000'), T('2026-11-03', '종합', '매수', 'QQ', 2, 10, 'USD', '', 20, '문자자동 01:00 주문번호=1 '), T('2026-11-05', '종합', '입금', '', 0, 0, '', 1, 10000, '문자자동 09:00 잔액=40000'), T('2026-11-06', '종합', '매수', 'QQ', 1, 10, 'USD', '', 10, '문자자동 01:00 주문번호=2 ')] });
   eq('자동환전된 매수를 두 번 빼지 않음', Math.round(Assets.build(auto, [], [], '2026-12-02').total), 60000);
   {

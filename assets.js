@@ -45,10 +45,11 @@
       inner: l.some(x => x.acct !== m.acct && x.kind !== m.kind && x.amount === m.amount && x.date === m.date) }));
   }
 
-  /** 비상금 계좌에서 바로 쓴 돈 → 가계부에 저장할 줄. 내 은행이나 다른 증권 계좌로 간 돈은 뺌 */
-  function spent(list, raws, old, now) {
+  /** 비상금 계좌에서 바로 쓴 돈 → 가계부에 저장할 줄. 내 은행이나 다른 증권 계좌로 간 돈은 뺌.
+   *  기다리지 않고 바로 저장함. 내 계좌에 들어온 알림이 더 늦게 오면 core.js의 build가 그때 지출에서 뺌 */
+  function spent(list, raws, old) {
     const into = raws.map(C.parse).filter(e => e.dir === 'in' && e.amount).concat(old.filter(r => r.a > 0).map(r => ({ at: r.at, amount: r.a })));
-    return list.filter(f => f.acct === RESERVE && f.dir === 'out' && !f.inner && now - new Date(f.at) > 30 * MIN && !into.some(e => e.amount === f.amount && Math.abs(new Date(e.at) - new Date(f.at)) <= 10 * MIN))
+    return list.filter(f => f.acct === RESERVE && f.dir === 'out' && !f.inner && !into.some(e => e.amount === f.amount && Math.abs(new Date(e.at) - new Date(f.at)) <= 10 * MIN))
       .map(f => ({ id: f.id, at: f.at, t: '이체', c: '이체', s: '증권', n: RESERVE + ' 출금', a: -f.amount, p: RESERVE }));
   }
 

@@ -92,7 +92,7 @@ window.Sheets = (S, V) => {
   function askGroup(g) {
     const by = new Map(); g.list.forEach(e => by.set(e.amount, (by.get(e.amount) || 0) + 1));
     const amts = [...by].sort((a, b) => b[1] - a[1] || b[0] - a[0]), k = esc(g.key), on = S.state.gamt && S.state.gamt.key === g.key ? S.state.gamt.amt : 0;
-    return top((g.dir === 'in' ? '+' : '') + won(g.total), g.party, `${g.list[0].pay === Assets.RESERVE ? '비상금 계좌' : '가져온 내역'} ${g.n}건 · ${g.reason}`)
+    return top((g.dir === 'in' ? '+' : '') + won(g.total), g.party, `${g.one ? `${dayName(g.list[0].date)} ${g.list[0].time} · 비상금 계좌` : `가져온 내역 ${g.n}건`} · ${g.reason}`)
       + (amts.length > 1 && amts.length <= 12 ? `<div class="lb">금액마다 다르면 금액부터 골라주세요</div><div class="chips wrap">${amts.map(([a, n]) => `<button type="button" data-gamt="${a}" data-g="${k}" aria-pressed="${a === on}">${won(a)}${n > 1 ? ` × ${n}` : ''}</button>`).join('')}</div>` : '')
       + (g.dir === 'in' ? '' : cats('', `g="${k}" data-gcat`)) + `<div class="acts2">${(g.dir === 'in' ? [['수입', '수입이에요'], [C.NET, '정산받은 돈이에요'], ['', '내 돈을 옮긴 거예요']] : [[C.NET, '정산해 준 돈이에요'], ['', '지출 아님']]).concat([['?', '기억이 안 나요']]).map(([v, n]) => `<button type="button" class="second" data-gcat="${v}" data-g="${k}">${n}</button>`).join('')}<button type="button" class="second" data-find="${esc(g.party)}">내역 보기</button></div>`;
   }
@@ -102,7 +102,9 @@ window.Sheets = (S, V) => {
     const amt = S.state.gamt && S.state.gamt.key === g.key ? S.state.gamt.amt : 0, n = amt ? g.list.filter(e => e.amount === amt).length : g.n;
     // 기억 안 남: 나간 돈은 쓴 돈이니 '기타' 지출로, 들어온 돈은 수입도 정산도 아닌 것으로. 앞으로 오는 건 다시 물음
     const ans = d.gcat === '?' ? { until: new Date().toISOString(), ...(g.dir === 'in' ? { hide: true, why: '기억 안 남' } : { category: '기타' }) } : d.gcat ? { category: d.gcat } : { hide: true };
-    S.state.gamt = null; S.commit([{ type: 'rule', id: '', value: { match: g.party, dir: g.dir, ...ans, ...(amt ? { min: amt, max: amt } : {}) } }], `${n}건을 정리했어요`); step();
+    S.state.gamt = null;
+    if (g.one) { const v = d.gcat ? { category: d.gcat === '?' ? '기타' : d.gcat, hidden: false } : { hidden: true }; S.commit(g.list.map(e => dec(e.id, v)), '정리했어요'); return step(); } // 이름이 모두 'CMA 출금'이라 규칙으로 만들지 않고 그 건에만 적용
+    S.commit([{ type: 'rule', id: '', value: { match: g.party, dir: g.dir, ...ans, ...(amt ? { min: amt, max: amt } : {}) } }], `${n}건을 정리했어요`); step();
   }
   /** 푸시를 눌러서 열었을 때: 그 결제만 바로 */
   function quick(id) {

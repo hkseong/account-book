@@ -270,7 +270,8 @@
       const q = L.filter(x => !used.has(x.id) && human(x) && x.out && x.amt === r.amt && who(x) === who(r) && Math.abs(x.T - r.T) <= 7 * DAY)[0];
       if (q && !used.has(r.id)) { drop(q, '빌렸다 갚은 돈'); drop(r, '빌렸다 갚은 돈'); }
     });
-    const ask = (x, r, reason) => { if (x.group) return; const k = x.dir + keyOf(r.n), g = groups[k] = groups[k] || { key: k, party: r.n, dir: x.dir, list: [], reason }; g.list.push(x); };
+    // 상대별로 묶어 물음. 비상금에서 보낸 돈은 받는 사람을 몰라 이름이 모두 같으므로 한 건씩
+    const ask = (x, r, reason) => { if (x.group) return; const k = x.dir + keyOf(r.n) + (r.s === '증권' ? r.id : ''), g = groups[k] = groups[k] || { key: k, party: r.n, dir: x.dir, list: [], reason, one: r.s === '증권' }; g.list.push(x); };
     const entries = L.filter(r => !used.has(r.id)).map(r => {
       const k = kst(r.at), d = decisions[r.id] || {}, dir = r.out ? 'out' : 'in';
       const x = { id: r.id, at: r.at, date: k.date, ym: k.ym, time: k.time, hour: k.hour, dow: k.dow, app: 'bs', pay: r.p, dir, kind: r.t === '이체' ? 'move' : 'pay', amount: r.amt, share: r.amt, party: r.n, name: d.name || (r.n === '송금 내역' && KAKAO.test(r.p) ? '카카오페이 송금' : r.n), done: !!d.done, person: false, cur: null, months: 0, src: [r.id], category: '', by: '', status: 'ok', hidden: false, note: d.note || '', settled: [] };
@@ -321,7 +322,7 @@
       const weak = BS_WEAK.test(r.c) || BS_WEAK.test(r.s);
       return weak && c.category ? cat(c.category, c.by) : cat(BS_SUB[r.s] || BS_CAT[r.c] || '기타', '뱅크샐러드');
     });
-    const asks = Object.values(groups).map(g => ({ ...g, n: g.list.length, total: g.list.reduce((s, e) => s + e.amount, 0) })).filter(g => g.total >= 5e4 || g.n >= 10).sort((a, b) => b.total - a.total);
+    const asks = Object.values(groups).map(g => ({ ...g, n: g.list.length, total: g.list.reduce((s, e) => s + e.amount, 0) })).filter(g => g.one || g.total >= 5e4 || g.n >= 10).sort((a, b) => b.total - a.total);
     asks.forEach(g => g.list.forEach(e => { if (e.kind === 'move') { e.hidden = true; e.by = '확인 전'; e.offset = false; e.category = ''; } }));
     return { entries, internal, asks, moves };
   }
@@ -386,8 +387,9 @@
     const gaps = findGaps(ev); // 아래에서 금액을 줄이기 전에
     const skipped = ev.filter(e => e.kind === 'skip'), unread = ev.filter(e => e.kind === 'unread' && !(decisions[e.id] || {}).hidden);
     const gone = overlap(ev, old.filter(r => r.s !== '증권'), decisions, rules);
-    // 비상금(CMA)에서 내 은행으로 옮긴 돈인데 은행 알림이 늦게 온 경우
-    old.filter(r => r.s === '증권').forEach(r => { const e = ev.find(x => x.type === 'bank' && x.dir === 'in' && x.amount === -r.a && Math.abs(x.t - new Date(r.at)) <= 10 * MIN); if (e) gone.add(r.id); });
+    // 비상금(CMA)에서 나가 저장해 둔 돈이 내 은행이나 다른 증권 계좌에 들어온 것으로 나중에 밝혀진 경우
+    const inner = new Set((sec || []).filter(f => f.inner).map(f => f.id)), came = ev.filter(e => e.type === 'bank' && e.dir === 'in').map(e => ({ t: e.t, amount: e.amount })).concat(old.filter(r => r.s !== '증권' && r.a > 0).map(r => ({ t: +new Date(r.at), amount: r.a })));
+    old.filter(r => r.s === '증권').forEach(r => { if (inner.has(r.id) || came.some(x => x.amount === -r.a && Math.abs(x.t - new Date(r.at)) <= 10 * MIN)) gone.add(r.id); });
     const past = buildOld(old.filter(r => !gone.has(r.id)), rules, decisions, sec);
     let live = ev.filter(e => !['skip', 'unread'].includes(e.kind) && !gone.has(e.id));
     const used = new Set(), internal = past.internal, moves = past.moves;
